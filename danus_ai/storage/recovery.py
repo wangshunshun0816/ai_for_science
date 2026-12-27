@@ -8,7 +8,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from .candidates import CandidateStore
-from .migration import VERSION
+from .layout import audit_layout
 from .test_paths import check_path, check_run, mount
 
 
@@ -20,8 +20,11 @@ def _digests(db: sqlite3.Connection) -> list[str]:
 
 
 def _check_database(db: sqlite3.Connection) -> list[str]:
-    if db.execute("PRAGMA user_version").fetchone() != (VERSION,):
-        raise ValueError("Unexpected migration version")
+    if not db.in_transaction:
+        with db:
+            db.execute("BEGIN")
+            return _check_database(db)
+    audit_layout(db)
     if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
         raise ValueError("SQLite integrity check failed")
     if db.execute("PRAGMA foreign_key_check").fetchone() is not None:

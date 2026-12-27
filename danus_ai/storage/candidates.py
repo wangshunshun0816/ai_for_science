@@ -37,7 +37,8 @@ from danus_ai.contracts.references import (
     Version,
 )
 
-from .migration import VERSION, migrate
+from .layout import require_layout
+from .migration import migrate
 from .test_paths import check_db_path, check_path, check_run, mount
 
 
@@ -93,8 +94,7 @@ class CandidateStore:
         with closing(self._connect(self.database)) as db:
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             with db:
-                if db.execute("PRAGMA user_version").fetchone() != (VERSION,):
-                    raise ValueError("Unsupported migration revision")
+                require_layout(db)
                 yield db
 
     def seed_ownership(
@@ -200,9 +200,9 @@ class CandidateStore:
                     raise ContractBlocked("CANDIDATE_VERSION_CONFLICT")
             else:
                 self._publish(data, digest)
-                binding = (ctx.tenant_id, ctx.project_id, ref.object_id, version, digest)
-                db.execute("INSERT INTO artifact_binding VALUES (?, ?, ?, ?, ?)", binding)
-                db.execute("INSERT INTO candidate_version VALUES (?, ?, ?, ?, ?)", binding)
+                if self._read_artifact(digest) != data:
+                    raise ValueError("Published artifact does not match")
+                _insert_verified(db, ctx, ref, digest)
         return ref
 
     def query(
@@ -272,6 +272,26 @@ class CandidateStore:
         if sha256(data).hexdigest() != digest:
             raise ValueError("Artifact digest mismatch")
         return data
+
+
+def _insert_verified(
+    db: sqlite3.Connection, ctx: RequestContext, ref: ScientificRef, digest: str
+) -> None:
+    binding = (ctx.tenant_id, ctx.project_id, ref.object_id, ref.content_version, digest)
+    for table in ("artifact_binding", "candidate_version"):
+        if db.execute(f"INSERT INTO {table} VALUES (?,?,?,?,?)", binding).rowcount != 1:
+            raise ContractBlocked("CANDIDATE_INSERT_IGNORED")
+    if _digest(db, ctx, ref) != digest:
+        raise ContractBlocked("CANDIDATE_INSERT_MISMATCH")
+    if (
+        require_layout(db) == 3
+        and db.execute(
+            "SELECT tenant_id,project_id,object_id,content_version,digest "
+            "FROM candidate_journal ORDER BY seq DESC LIMIT 1"
+        ).fetchone()
+        != binding
+    ):
+        raise ContractBlocked("CANDIDATE_JOURNAL_MISMATCH")
 
 
 def _digest(db: sqlite3.Connection, ctx: RequestContext, ref: ScientificRef) -> str | None:

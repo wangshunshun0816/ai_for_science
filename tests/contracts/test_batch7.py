@@ -4,6 +4,7 @@ import json
 import platform
 from datetime import UTC, datetime
 from hashlib import sha256
+from typing import Any
 
 import pytest
 
@@ -555,7 +556,7 @@ def test_role_authority() -> None:
         )
 
 
-def test_seven_role_shapes() -> None:
+def seven_role_cases() -> list[dict[str, Any]]:
     import runpy
     from pathlib import Path
 
@@ -563,7 +564,7 @@ def test_seven_role_shapes() -> None:
     fixed = prior["Chain"]()
     c = Chain()
     ref = c.source.model_dump()
-    cases = [
+    cases: list[dict[str, Any]] = [
         {
             "role": "A1",
             "ranked_candidates": [],
@@ -609,7 +610,12 @@ def test_seven_role_shapes() -> None:
             "numerical_macro_refs": [],
         },
     ]
-    for case in cases:
+    return cases
+
+
+def test_seven_role_shapes() -> None:
+    c = Chain()
+    for case in seven_role_cases():
         envelope = {"contract_ref": c.explore_output.model_dump(), "output": case}
         assert isinstance(validate_object("RoleOutputEnvelope", envelope), RoleOutputEnvelope)
         for forbidden in ("tenant_id", "approved", "measured", "released"):

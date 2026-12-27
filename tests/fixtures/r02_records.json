@@ -1,0 +1,103 @@
+{
+  "OutcomeLearningRecord": {
+    "locator": {
+      "record_type": "OutcomeLearningRecord",
+      "record_id": "fact",
+      "revision": 1
+    },
+    "facts": [
+      "No change"
+    ],
+    "suspected_causes": [
+      "Noise"
+    ],
+    "exclusions": [],
+    "evidence_refs": [
+      {
+        "object_type": "Observation",
+        "object_id": "item",
+        "content_version": "observation:v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ],
+    "scope_ref": {
+      "object_type": "Scope",
+      "object_id": "item",
+      "content_version": "scope:v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "verification_status": "verified",
+    "allowed_reuse_refs": [
+      {
+        "record_type": "EvaluationCampaign",
+        "record_id": "run",
+        "revision": 1
+      }
+    ]
+  },
+  "ProductUseEvent": {
+    "locator": {
+      "record_type": "ProductUseEvent",
+      "record_id": "use",
+      "revision": 1
+    },
+    "human_ref": {
+      "record_type": "PersonalAccount",
+      "record_id": "p",
+      "revision": 1
+    },
+    "product_ref": {
+      "object_type": "Product",
+      "object_id": "item",
+      "content_version": "product:v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "adopted": true,
+    "reason": "Reviewed",
+    "follow_up": "Retained"
+  },
+  "EvaluationCampaign": {
+    "locator": {
+      "record_type": "EvaluationCampaign",
+      "record_id": "run",
+      "revision": 1
+    },
+    "frozen_scope_ref": {
+      "object_type": "Scope",
+      "object_id": "item",
+      "content_version": "scope:v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "truth_refs": [
+      {
+        "object_type": "Truth",
+        "object_id": "item",
+        "content_version": "truth:v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ],
+    "producer_ref": {
+      "record_type": "PersonalAccount",
+      "record_id": "p",
+      "revision": 1
+    },
+    "evaluator_ref": {
+      "record_type": "PersonalAccount",
+      "record_id": "q",
+      "revision": 1
+    },
+    "inputs": {
+      "construction": "1",
+      "annotation_review": "2",
+      "roles_experiments": "3",
+      "failed_retries": "1",
+      "data_resources": "2",
+      "analysis": "1",
+      "publication": "0",
+      "funding_source": "Grant",
+      "labor_source": "Staff"
+    },
+    "report_refs": [
+      {
+        "record_type": "EvaluationReport",
+        "record_id": "report",
+        "revision": 1
+      }
+    ]
+  }
+}

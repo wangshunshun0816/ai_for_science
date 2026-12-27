@@ -338,6 +338,11 @@ def test_release_manifest_exact_evidence_inventory_only() -> None:
     source = AuditSource()
     body = manifest()
     source.put(body.release_ref, body.model_dump())
+    for ref in (body.evidence_snapshot_ref, *body.check_report_refs):
+        source.put(
+            ref,
+            {"locator": ref.model_dump(), "scope": body.scope.model_dump(), "result": "checked"},
+        )
     source.release_binding = ReleaseEvidenceBinding(
         body.release_ref,
         source.owner,
@@ -589,3 +594,36 @@ def test_configuration_scientific_location_and_snapshot_owner_are_exact() -> Non
     with pytest.raises(ContractBlocked, match="EXECUTION_QUALIFICATION_VERSION_MISMATCH"):
         check_audit_report(source.audit_query, source.auth, NOW, source)
     assert source.configuration_reads == ["snapshot"]
+
+
+@pytest.mark.parametrize("which", ["snapshot", "report", "manifest"])
+@pytest.mark.parametrize("fault", ["swap", "missing", "denied", "owner"])
+def test_release_exact_body(which: str, fault: str) -> None:
+    source = AuditSource()
+    m = manifest()
+    source.put(m.release_ref, m.model_dump())
+    for loc_ in (m.evidence_snapshot_ref, *m.check_report_refs):
+        source.put(
+            loc_, {"locator": loc_.model_dump(), "scope": m.scope.model_dump(), "result": "ok"}
+        )
+    source.release_binding = ReleaseEvidenceBinding(
+        m.release_ref, source.owner, m.evidence_snapshot_ref, m.scope, tuple(m.check_report_refs)
+    )
+    ref = {
+        "snapshot": m.evidence_snapshot_ref,
+        "report": m.check_report_refs[0],
+        "manifest": m.release_ref,
+    }[which]
+    key = source.key(ref)
+    if fault == "swap":
+        source.bodies[key]["result"] = "changed"
+    elif fault == "missing":
+        del source.anchors[key]
+    elif fault == "owner":
+        source.anchors[key] = replace(source.anchors[key], tenant_id="other")
+    else:
+        source.denied.add(key)
+    with pytest.raises(ContractBlocked):
+        check_release_evidence(m, source.auth, NOW, source)
+    if fault == "denied":
+        assert source.anchor_reads == source.body_reads == []

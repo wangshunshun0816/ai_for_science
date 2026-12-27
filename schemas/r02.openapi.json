@@ -1442,6 +1442,62 @@
         "title": "BudgetRequest",
         "type": "object"
       },
+      "CampaignInputs": {
+        "additionalProperties": false,
+        "properties": {
+          "analysis": {
+            "title": "Analysis",
+            "type": "string"
+          },
+          "annotation_review": {
+            "title": "Annotation Review",
+            "type": "string"
+          },
+          "construction": {
+            "title": "Construction",
+            "type": "string"
+          },
+          "data_resources": {
+            "title": "Data Resources",
+            "type": "string"
+          },
+          "failed_retries": {
+            "title": "Failed Retries",
+            "type": "string"
+          },
+          "funding_source": {
+            "minLength": 1,
+            "title": "Funding Source",
+            "type": "string"
+          },
+          "labor_source": {
+            "minLength": 1,
+            "title": "Labor Source",
+            "type": "string"
+          },
+          "publication": {
+            "title": "Publication",
+            "type": "string"
+          },
+          "roles_experiments": {
+            "title": "Roles Experiments",
+            "type": "string"
+          }
+        },
+        "required": [
+          "construction",
+          "annotation_review",
+          "roles_experiments",
+          "failed_retries",
+          "data_resources",
+          "analysis",
+          "publication",
+          "funding_source",
+          "labor_source"
+        ],
+        "title": "CampaignInputs",
+        "type": "object"
+      },
       "CandidateDraft": {
         "additionalProperties": false,
         "properties": {
@@ -3077,6 +3133,51 @@
           "reason"
         ],
         "title": "EthicsRequirement",
+        "type": "object"
+      },
+      "EvaluationCampaign": {
+        "additionalProperties": false,
+        "properties": {
+          "evaluator_ref": {
+            "$ref": "#/components/schemas/RecordLocator"
+          },
+          "frozen_scope_ref": {
+            "$ref": "#/components/schemas/ScientificRef"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/CampaignInputs"
+          },
+          "locator": {
+            "$ref": "#/components/schemas/RecordLocator"
+          },
+          "producer_ref": {
+            "$ref": "#/components/schemas/RecordLocator"
+          },
+          "report_refs": {
+            "items": {
+              "$ref": "#/components/schemas/RecordLocator"
+            },
+            "title": "Report Refs",
+            "type": "array"
+          },
+          "truth_refs": {
+            "items": {
+              "$ref": "#/components/schemas/ScientificRef"
+            },
+            "title": "Truth Refs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "locator",
+          "frozen_scope_ref",
+          "truth_refs",
+          "producer_ref",
+          "evaluator_ref",
+          "inputs",
+          "report_refs"
+        ],
+        "title": "EvaluationCampaign",
         "type": "object"
       },
       "EvaluationView": {
@@ -6017,6 +6118,76 @@
         "title": "ObservationRow",
         "type": "object"
       },
+      "OutcomeLearningRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed_reuse_refs": {
+            "items": {
+              "$ref": "#/components/schemas/RecordLocator"
+            },
+            "title": "Allowed Reuse Refs",
+            "type": "array"
+          },
+          "evidence_refs": {
+            "items": {
+              "$ref": "#/components/schemas/ScientificRef"
+            },
+            "title": "Evidence Refs",
+            "type": "array"
+          },
+          "exclusions": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "title": "Exclusions",
+            "type": "array"
+          },
+          "facts": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "title": "Facts",
+            "type": "array"
+          },
+          "locator": {
+            "$ref": "#/components/schemas/RecordLocator"
+          },
+          "scope_ref": {
+            "$ref": "#/components/schemas/ScientificRef"
+          },
+          "suspected_causes": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "title": "Suspected Causes",
+            "type": "array"
+          },
+          "verification_status": {
+            "enum": [
+              "unverified",
+              "verified",
+              "rejected"
+            ],
+            "title": "Verification Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "locator",
+          "facts",
+          "suspected_causes",
+          "exclusions",
+          "evidence_refs",
+          "scope_ref",
+          "verification_status",
+          "allowed_reuse_refs"
+        ],
+        "title": "OutcomeLearningRecord",
+        "type": "object"
+      },
       "OwnershipUnclaimed": {
         "additionalProperties": false,
         "properties": {
@@ -6650,6 +6821,44 @@
           "threshold_terms"
         ],
         "title": "PreregRecord",
+        "type": "object"
+      },
+      "ProductUseEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "adopted": {
+            "title": "Adopted",
+            "type": "boolean"
+          },
+          "follow_up": {
+            "minLength": 1,
+            "title": "Follow Up",
+            "type": "string"
+          },
+          "human_ref": {
+            "$ref": "#/components/schemas/RecordLocator"
+          },
+          "locator": {
+            "$ref": "#/components/schemas/RecordLocator"
+          },
+          "product_ref": {
+            "$ref": "#/components/schemas/ScientificRef"
+          },
+          "reason": {
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "locator",
+          "product_ref",
+          "adopted",
+          "human_ref",
+          "reason",
+          "follow_up"
+        ],
+        "title": "ProductUseEvent",
         "type": "object"
       },
       "Project": {
@@ -11399,6 +11608,7 @@
       "EngineeringCheck": "service_owned",
       "EngineeringStatus": "service_owned",
       "ErrorDetail": "service_owned",
+      "EvaluationCampaign": "service_owned",
       "EvaluationView": "output_only",
       "EvidenceEvent": "service_owned",
       "EvidenceReport": "output_only",
@@ -11440,6 +11650,7 @@
       "NumericEvidence": "service_owned",
       "NumericRequest": "caller_input",
       "NumericResult": "output_only",
+      "OutcomeLearningRecord": "service_owned",
       "OwnershipUnclaimed": "service_owned",
       "PersonalAccount": "service_owned",
       "PersonalTenant": "service_owned",
@@ -11447,6 +11658,7 @@
       "PlanRevision": "service_owned",
       "PreregDraft": "caller_input",
       "PreregRecord": "service_owned",
+      "ProductUseEvent": "service_owned",
       "Project": "service_owned",
       "ProtocolBundle": "service_owned",
       "ProtocolDraft": "caller_input",
@@ -11720,6 +11932,9 @@
     "ErrorDetail": {
       "$ref": "#/components/schemas/ErrorDetail"
     },
+    "EvaluationCampaign": {
+      "$ref": "#/components/schemas/EvaluationCampaign"
+    },
     "EvaluationView": {
       "$ref": "#/components/schemas/EvaluationView"
     },
@@ -11843,6 +12058,9 @@
     "NumericResult": {
       "$ref": "#/components/schemas/NumericResult"
     },
+    "OutcomeLearningRecord": {
+      "$ref": "#/components/schemas/OutcomeLearningRecord"
+    },
     "OwnershipUnclaimed": {
       "$ref": "#/components/schemas/OwnershipUnclaimed"
     },
@@ -11863,6 +12081,9 @@
     },
     "PreregRecord": {
       "$ref": "#/components/schemas/PreregRecord"
+    },
+    "ProductUseEvent": {
+      "$ref": "#/components/schemas/ProductUseEvent"
     },
     "Project": {
       "$ref": "#/components/schemas/Project"

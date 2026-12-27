@@ -24,6 +24,7 @@ from .claims import (
 from .context import ContextManifest
 from .data_exposure import DataExposure, DataExposureQuery, DataExposureResult
 from .data_policy import DataConstraintQuery, DataConstraintResult, DataPolicy, SendPermit
+from .evaluation import EvaluationCampaign, ProductUseEvent
 from .execution_records import InvocationRecord, RunRecord, Usage
 from .first_objects import (
     CandidateDraft,
@@ -61,6 +62,7 @@ from .invalidation import (
     InvalidationReport,
     ReauditTaskLink,
 )
+from .learning import OutcomeLearningRecord
 from .messages import (
     Delegation,
     ErrorDetail,
@@ -204,6 +206,9 @@ _CALLER_MODELS: tuple[type[StrictContract], ...] = (
     Scope,
 )
 _SERVICE_MODELS: tuple[type[StrictContract], ...] = (
+    ProductUseEvent,
+    EvaluationCampaign,
+    OutcomeLearningRecord,
     AuditProfile,
     AuditReportRecord,
     ReauditTask,

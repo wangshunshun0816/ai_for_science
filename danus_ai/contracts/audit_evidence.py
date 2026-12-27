@@ -382,20 +382,57 @@ def check_release_evidence(
     manifest: ReleaseManifestBody, auth: AuthorizedDelegation, at: datetime, port: AuditReader
 ) -> None:
     """Check existing exact references only. Signing and release remain separate."""
+    from .canonicalization import canonicalize
+    from .claims import digest_bytes
+
     manifest = ReleaseManifestBody.model_validate(manifest)
     reader = _current_reader(auth, manifest.scope, at, port)
-    for ref in (manifest.release_ref, manifest.evidence_snapshot_ref, *manifest.check_report_refs):
+    report_refs = tuple(manifest.check_report_refs)
+    evidence_refs = (manifest.evidence_snapshot_ref, *report_refs)
+    for ref in (manifest.release_ref, *evidence_refs):
         reader.access(ref)
+
+    if manifest.evidence_snapshot_ref.record_type != "EvidenceSnapshot" or any(
+        ref.record_type != "CheckReport" for ref in report_refs
+    ):
+        raise ContractBlocked("RELEASE_EVIDENCE_BINDING_UNRESOLVED")
+    if any(ref in report_refs[:index] for index, ref in enumerate(report_refs)):
+        raise ContractBlocked("RELEASE_EVIDENCE_BINDING_UNRESOLVED")
+
     binding = port.release_evidence_binding(reader.ctx, manifest.release_ref)
     if binding != ReleaseEvidenceBinding(
         manifest.release_ref,
         reader.owner,
         manifest.evidence_snapshot_ref,
         manifest.scope,
-        tuple(manifest.check_report_refs),
+        report_refs,
     ):
         raise ContractBlocked("RELEASE_EVIDENCE_BINDING_UNRESOLVED")
+
     # The immutable manifest body must itself match the independent record anchor.
     stored = reader.read(manifest.release_ref, ReleaseManifestBody)
     if stored != manifest:
         raise ContractBlocked("RELEASE_MANIFEST_BODY_MISMATCH")
+
+    for ref in evidence_refs:
+        anchor = port.evidence_anchor(reader.ctx, ref)
+        if anchor is None or anchor.ref != ref:
+            raise ContractBlocked("INVALIDATION_VERSION_UNRESOLVED")
+        owner = (anchor.tenant_id, anchor.project_id)
+        if owner != reader.owner:
+            raise ContractBlocked("INVALIDATION_VERSION_UNRESOLVED")
+
+        body = port.evidence_body(reader.ctx, ref)
+        if not isinstance(body, dict) or digest_bytes(canonicalize(body)) != anchor.digest:
+            raise ContractBlocked("INVALIDATION_BODY_MISMATCH")
+        if "locator" not in body or canonicalize(body["locator"]) != canonicalize(ref.model_dump()):
+            raise ContractBlocked("INVALIDATION_LOCATOR_MISMATCH")
+        if "tenant_id" in body or "project_id" in body:
+            if (
+                "tenant_id" not in body
+                or "project_id" not in body
+                or (body["tenant_id"], body["project_id"]) != owner
+            ):
+                raise ContractBlocked("INVALIDATION_OWNER_MISMATCH")
+        if "scope" in body and body["scope"] != manifest.scope.model_dump():
+            raise ContractBlocked("RELEASE_EVIDENCE_SCOPE_MISMATCH")
