@@ -17,8 +17,16 @@ from tests.storage.test_candidate_slice import store as base_store  # noqa: F401
 pytestmark = pytest.mark.skipif(os.getenv("DANUS_P13_TEST") != "1", reason="WSL only")
 
 
-@pytest.mark.parametrize("mode", ["match", "drift", "unknown", "over"])
-def test_handoff(request: pytest.FixtureRequest, mode: str) -> None:
+@pytest.mark.parametrize(
+    "archived,mode",
+    [
+        (flag, case)
+        for flag in (False, True)
+        for case in ("match", "drift", "unknown", "over")
+        if not (flag and case == "drift")
+    ],
+)
+def test_handoff(request: pytest.FixtureRequest, mode: str, archived: bool) -> None:
     store = request.getfixturevalue("base_store")
     execution_store.upgrade(store)
     task_ledger.upgrade(store)
@@ -87,7 +95,21 @@ def test_handoff(request: pytest.FixtureRequest, mode: str) -> None:
             ],
         }
 
-    api = build(store, authority, responses(send))
+    def replay(payload: bytes) -> dict[str, Any]:
+        from danus_ai.study.member import ArchiveReplay
+        from tests.study.test_member import receipt
+
+        sent.append(payload)
+        wire = receipt(
+            profile.object_id,
+            json.loads(payload)["input"],
+            "def solve(x): return x*x",
+            1001 if mode == "over" else 61,
+            mode,
+        )
+        return ArchiveReplay(wire, "d", 50)(payload)
+
+    api = build(store, authority, replay if archived else responses(send))
     ok(
         api.submit(
             scope,

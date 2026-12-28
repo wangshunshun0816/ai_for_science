@@ -106,8 +106,21 @@ def execute(
     expected = {
         phase: f"runtime/raw/{phase}" for phase in {unit["split"] for unit in plan["units"]}
     }
-    if state.get("report") is None:
+    audit: dict[str, Any] = {}
+    if state.get("report") is None or "execution" in plan:
         names = run_pairs(plan, ledger, generate, progress)
+        if "execution" in plan:
+            path = "runtime/order/" + plan["execution"]["stage"]
+            audit = json.loads(
+                next(e.body for e in ledger.evidence() if e.name == path and e.kind == "raw")
+            )
+            if audit["stopped"] or audit["stage"] == "calibration":
+                return {
+                    "status": "paused" if audit["stopped"] else "calibration_only",
+                    "run": str(run),
+                    "audit": audit,
+                    "budget": _checked_balance(ledger),
+                }
         if names != expected:
             raise RuntimeError("UNEXPECTED_RAW_NAMES")
     else:
@@ -143,6 +156,7 @@ def execute(
     if state.get("report") is not None and _report_digest(state["report"]) != report_hash:
         raise RuntimeError("REPORT_CHANGED")
     return {
+        **({"audit": audit} if audit else {}),
         "status": "reported",
         "run": str(run),
         "conclusion": result["conclusion"],

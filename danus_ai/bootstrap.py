@@ -130,7 +130,7 @@ def _study_run(
         return int(plan["per_call"])
 
     def generate_local(unit: dict[str, Any], arm: str, /) -> str:
-        return generate(
+        result = generate(
             api,
             ledger,
             scope,
@@ -139,7 +139,15 @@ def _study_run(
             {**unit, **{k: plan[k] for k in ("templates", "per_call", "max_output_tokens")}},
             arm,
             approved_bound=approved,
+            allow_empty="execution" in plan,
         )
+
+        entry = replies[unit["id"]][arm]
+        if isinstance(entry, dict):
+            from danus_ai.study.runner import Recording
+
+            return Recording(result, entry["finish"])
+        return result
 
     def progress(checkpoint: str, /) -> None:
         print(f"checkpoint={checkpoint}", file=sys.stderr, flush=True)
@@ -169,9 +177,15 @@ def _study_main() -> int:
 
     previous = os.umask(0o077)
     try:
-        if len(sys.argv) != 3:
+        args = sys.argv[1:]
+        calibration = args[:1] == ["--calibrate"]
+        if calibration:
+            args = args[1:]
+        if len(args) != 2:
             raise ValueError("usage: python -m danus_ai.bootstrap STUDY.json SHA256")
-        plan, hidden, replies = load(Path(sys.argv[1]), sys.argv[2])
+        plan, hidden, replies = load(Path(args[0]), args[1])
+        if calibration != (plan.get("execution", {}).get("stage") == "calibration"):
+            raise ValueError("stage mismatch")
         task_id = digest(plan["id"].encode())
         from danus_ai.storage.local_paths import check_run, storage_root
 
@@ -196,12 +210,12 @@ def _study_main() -> int:
                         os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600),
                         "w",
                     ) as stream:
-                        stream.write(sys.argv[2])
+                        stream.write(args[1])
                         stream.flush()
                         os.fsync(stream.fileno())
                     os.replace(temp, marker)
                     os.fsync(descriptor)
-                if marker.is_symlink() or marker.read_text() != sys.argv[2]:
+                if marker.is_symlink() or marker.read_text() != args[1]:
                     raise ValueError("LOCK_MISMATCH")
                 result = _study_run(hidden, replies, plan, run, task_id)
                 print(encode(result).decode("utf-8"), flush=True)

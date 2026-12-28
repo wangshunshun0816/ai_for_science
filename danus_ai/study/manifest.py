@@ -152,7 +152,7 @@ def _protocol(value: Any, splits: set[str]) -> None:
 
 
 def _validate_plan(plan: dict[str, Any]) -> set[str]:
-    _object(plan, _PLAN)
+    _object(plan, _PLAN | ({"execution"} if "execution" in plan else set()))
     _identifier(plan["id"])
     _text(plan["model"])
     _check(
@@ -191,6 +191,10 @@ def _validate_plan(plan: dict[str, Any]) -> set[str]:
             _check(fingerprint not in prompts, "duplicate prompt")
             prompts.add(fingerprint)
     _protocol(plan["protocol"], splits)
+    if "execution" in plan:
+        from .order import check
+
+        check(plan)
     return ids
 
 
@@ -215,7 +219,17 @@ def load(
             for item in cases:
                 case = _object(item, {"args", "expected"})
                 _check(isinstance(case["args"], list), "invalid args")
-            for source in _object(replies[uid], _ARMS).values():
+            arms = (
+                {"baseline"} if plan.get("execution", {}).get("stage") == "calibration" else _ARMS
+            )
+            for source in _object(replies[uid], arms).values():
+                if isinstance(source, dict) and "execution" in plan:
+                    _object(source, {"raw", "finish"})
+                    _check(
+                        source["finish"] in ("complete", "truncated", "provider_error"),
+                        "invalid finish",
+                    )
+                    source = source["raw"]
                 _check(isinstance(source, str), "invalid reply")
                 _check(len(source.encode("utf-8")) <= plan["max_output_tokens"], "reply too long")
         return plan, hidden, replies

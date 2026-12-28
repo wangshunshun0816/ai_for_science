@@ -119,6 +119,7 @@ def recorded(plan: dict[str, Any], replies: dict[str, Any]) -> Callable[[bytes],
         raise ValueError("invalid recording plan")
     if type(replies) is not dict:
         raise ValueError("invalid recordings")
+    arms = ("baseline",) if plan.get("execution", {}).get("stage") == "calibration" else _ARMS
     sources: dict[str, str] = {}
     seen: set[str] = set()
     for unit in units:
@@ -129,11 +130,13 @@ def recorded(plan: dict[str, Any], replies: dict[str, Any]) -> Callable[[bytes],
             raise ValueError("invalid unit id")
         seen.add(uid)
         pair = replies.get(uid)
-        if type(pair) is not dict or set(pair) != set(_ARMS):
+        if type(pair) is not dict or set(pair) != set(arms):
             raise ValueError("invalid recorded arms")
-        for arm in _ARMS:
+        for arm in arms:
             prompt = render(plan, unit, arm)
             source = pair[arm]
+            if "execution" in plan and isinstance(source, dict):
+                source = source["raw"]
             if prompt in sources or len(prompt.encode()) + maximum > per_call:
                 raise ValueError("ambiguous or oversized prompt")
             if type(source) is not str or len(source.encode()) > maximum:
@@ -269,6 +272,7 @@ def generate(
     unit: dict[str, Any],
     arm: str,
     *,
+    allow_empty: bool = False,
     approved_bound: Callable[[bytes], int] | None = None,
 ) -> str:
     if (
@@ -349,7 +353,7 @@ def generate(
     if body["model"] != profile.object_id or body["version"] != profile.content_version:
         raise RuntimeError("model version mismatch")
     source = body["source"]
-    if not isinstance(source, str) or not source.strip():
+    if not isinstance(source, str) or (not allow_empty and not source.strip()):
         raise RuntimeError("missing model source")
     if profile.object_id == "stub-v1":
         size = len(source.encode())

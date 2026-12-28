@@ -59,7 +59,9 @@ def _read(ledger: Any) -> dict[str, bytes]:
         name = entry.name
         if not isinstance(name, str):
             raise RuntimeError("invalid evidence name")
-        if not name.startswith("runtime/checkpoints/") and name not in (
+        if not name.startswith(
+            ("runtime/checkpoints/", "runtime/calibration/", "runtime/order/")
+        ) and name not in (
             "runtime/raw/development",
             "runtime/raw/final",
         ):
@@ -84,6 +86,8 @@ def run_pairs(
     *,
     hidden: dict[str, list[dict[str, Any]]],
 ) -> dict[str, str]:
+    if "execution" in plan:
+        return _scheduled(plan, ledger, generate, progress, hidden)
     snapshot = _json(plan)
     units = json.loads(snapshot)["units"]
     plan_hash = _digest(snapshot)
@@ -149,3 +153,107 @@ def run_pairs(
         else:
             _save(ledger, name, body)
     return names
+
+
+class Recording(str):
+    finish: str
+
+    def __new__(cls, raw: str, finish: str) -> "Recording":
+        obj = super().__new__(cls, raw)
+        obj.finish = finish
+        return obj
+
+
+def _scheduled(
+    plan: dict[str, Any],
+    ledger: Any,
+    generate: Callable[[dict[str, Any], str], str],
+    progress: Callable[[str], None],
+    hidden: dict[str, list[dict[str, Any]]],
+) -> dict[str, str]:
+    from .order import check, grade
+
+    check(plan)
+    lock = plan["execution"]
+    calibration = lock["stage"] == "calibration"
+    root = "runtime/calibration/" if calibration else "runtime/checkpoints/"
+    units = {u["id"]: u for u in plan["units"]}
+    plan_hash = _digest(_json(plan))
+    order = lock["order"]
+    existing = _read(ledger)
+    paths = [root + uid + "-" + arm for uid, arm in order]
+    saved = {k for k in existing if k.startswith(root)}
+    if saved != set(paths[: len(saved)]) or (
+        "runtime/raw/final" in existing and len(saved) != len(paths)
+    ):
+        raise RuntimeError("checkpoint order mismatch")
+    results = []
+    stopped = False
+    unsupported = 0
+    for i, (uid, arm) in enumerate(order):
+        path = paths[i]
+        if path in saved:
+            old = json.loads(existing[path])
+            text: str = Recording(old["source"], old["finish"])
+        else:
+            text = generate(units[uid].copy(), arm)
+        finish = getattr(text, "finish", "complete")
+        value = grade(text, hidden[uid], finish)
+        row = {
+            **value,
+            "index": i,
+            "unit": uid,
+            "arm": arm,
+            "source": text,
+            "finish": finish,
+            "plan_sha256": plan_hash,
+        }
+        body = _json(row)
+        if path in saved:
+            if body != existing[path]:
+                raise RuntimeError("checkpoint verification failed")
+        else:
+            _save(ledger, path, body)
+            progress(uid + "-" + arm)
+        results.append(row)
+        unsupported += int(value["category"] == "unsupported")
+        if value["score"] is None and (
+            not calibration or value["category"] != "unsupported" or unsupported * 20 > len(order)
+        ):
+            stopped = True
+            break
+    observed = [[r["unit"], r["arm"]] for r in results]
+    summary = {
+        "stage": lock["stage"],
+        "order": observed,
+        "order_verified": observed == order,
+        "seed": lock["seed"],
+        "unsupported": unsupported,
+        "stopped": stopped,
+        "scored": sum(r["score"] is not None for r in results),
+        "failed": sum(r["score"] == 1 for r in results),
+        "categories": [r["category"] for r in results],
+        "unsupported_share_of_planned": unsupported / len(order),
+        "planned": len(order),
+    }
+    audit = "runtime/order/" + lock["stage"]
+    if audit in existing:
+        if existing[audit] != _json(summary):
+            raise RuntimeError("audit mismatch")
+    else:
+        _save(ledger, audit, _json(summary))
+    if calibration or stopped:
+        return {"audit": audit}
+    rows = {uid: {"unit": uid} for uid in units}
+    for r in results:
+        rows[r["unit"]][r["arm"]] = r["score"]
+    raw = _json(
+        {"split": "final", "direction": "min", "rows": list(rows.values()), "observations": results}
+    )
+    name = "runtime/raw/final"
+    if name in existing:
+        if raw != existing[name]:
+            raise RuntimeError("summary mismatch")
+    else:
+        _save(ledger, name, raw)
+    return {"final": name}

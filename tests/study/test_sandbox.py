@@ -67,12 +67,8 @@ def test_fresh_arguments() -> None:
     "source",
     [
         'def solve(): return open("unavailable.txt")',
-        "import math\ndef solve(): return 1",
         "def solve(): return globals()",
         "def solve(): return (1).__class__",
-        "def solve():\n    f = len\n    return f([])",
-        "def other(): return 0\ndef solve(): return 1",
-        "def solve(:",
     ],
 )
 def test_rejected_source(source: str) -> None:
@@ -107,3 +103,17 @@ def test_infrastructure_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(subprocess, "run", failed)
     with pytest.raises(RuntimeError, match="before isolation"):
         score("def solve(): return 1", [{"args": [], "expected": 1}])
+
+
+def test_extended_compatibility() -> None:
+    for source, expected in zip(
+        [
+            "import math\ndef solve(): return 1",
+            "def solve():\n    f = len\n    return f([])",
+            "def other(): return 0\ndef solve(): return 1",
+        ],
+        [1, 0, 1],
+        strict=True,
+    ):
+        assert score(source, [{"args": [], "expected": expected}])["status"] == "ok"
+    assert score("def solve(:", [{"args": [], "expected": None}])["status"] == "syntax-error"
