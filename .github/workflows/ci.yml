@@ -14,6 +14,14 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Install and check sandbox dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap libseccomp2 libffi8 libexpat1 zlib1g
+          /usr/bin/bwrap --version
+          /usr/bin/bwrap --unshare-all --die-with-parent --new-session --clearenv \
+            --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+            -- /usr/bin/python3 -I -S -c 'import ctypes; ctypes.CDLL("libseccomp.so.2")'
       - name: Install pinned tooling
         run: |
           python3 -m venv /tmp/danus-ci-tools
