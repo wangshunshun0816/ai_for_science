@@ -106,6 +106,16 @@ def _protocol(body: bytes) -> None:
         }
         _check(
             all(obj.get(k) == v for k, v in fixed.items())
+            and (
+                (
+                    obj.get("selection_mode", "development") == "development"
+                    and "candidate_id" not in obj
+                )
+                or (
+                    obj.get("selection_mode") == "prespecified"
+                    and obj.get("candidate_id") == "candidate"
+                )
+            )
             and obj.get("direction") in ("min", "max")
             and isinstance(obj.get("unit"), str)
             and obj["unit"].strip()
@@ -503,6 +513,9 @@ class Runtime:
                         "conclusion": info["conclusion"],
                         "metrics": info["metrics"],
                         "reasons": info["reasons"],
+                        "selection_mode": "prespecified"
+                        if "prespecified_candidate" in info["reasons"]
+                        else "development",
                         "sources": info["sources"],
                         "usage": usage,
                     }

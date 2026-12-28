@@ -114,6 +114,10 @@ def _protocol(S: _Scope, docs: _Dict, protocol: ScientificRef) -> _Dict:
         and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", p["mid"])
         and p.get("uncertainty") == "paired95"
         and p.get("rule") == "interval"
+        and (
+            (p.get("selection_mode", "development") == "development" and "candidate_id" not in p)
+            or (p.get("selection_mode") == "prespecified" and p.get("candidate_id") == "candidate")
+        )
         and p.get("direction") in ("min", "max")
         and p.get("tolerance") == "0.00000001"
         and p.get("stop") == "fixed"
@@ -155,7 +159,7 @@ def _measure(
     phase: str,
     sources: list[_Dict],
     frozen_dev: dict[str, _Dict],
-) -> tuple[_Dict, dict[str, Fraction]]:
+) -> tuple[_Dict, dict[str, Fraction], Fraction]:
     _require(isinstance(sources, list) and sources, "EVIDENCE_MISSING")
     groups: dict[str, list[tuple[Fraction, Fraction]]] = {}
     seen: set[str] = set()
@@ -205,7 +209,11 @@ def _measure(
         "direction": p["direction"],
         "tolerance_decimal": p["tolerance"],
     }
-    return {"metrics": [metric], "independent_units": len(groups), "draws": draws}, improvements
+    return (
+        {"metrics": [metric], "independent_units": len(groups), "draws": draws},
+        improvements,
+        _mean(baseline),
+    )
 
 
 @lru_cache(maxsize=256)
@@ -297,18 +305,30 @@ def _compute(
     previous: _Dict | None = None
     dev_units: set[str] = set()
     frozen_dev: dict[str, _Dict] = {}
-    if phase == "development":
+    fixed = p.get("selection_mode") == "prespecified"
+    if fixed:
+        _require(phase == "final" and selection is None, "SELECTION_MISMATCH")
+        _require(_path(S, "development") not in docs, "SELECTION_MISMATCH")
+    elif phase == "development":
         _require(selection is None, "SELECTION_MISMATCH")
     else:
         _require(isinstance(selection, RecordLocator), "SELECTION_MISMATCH")
         previous, dev_units = _verified(S, docs, "development", selection, "SELECTION_MISMATCH")
         _require(previous["protocol"] == _dump(protocol), "SELECTION_MISMATCH")
         frozen_dev = {source["name"]: source for source in previous["sources"]}
-    stats, improvements = _measure(S, docs, p, phase, sources, frozen_dev)
+    stats, improvements, baseline_mean = _measure(S, docs, p, phase, sources, frozen_dev)
     _require(dev_units.isdisjoint(improvements), "SPLIT_LEAK")
     values = list(improvements.values())
     conclusion: str | None = None
-    if previous is None:
+    if fixed:
+        selected = ScientificRef(
+            object_type="Candidate",
+            object_id=p["candidate_id"],
+            content_version="selection:v1:"
+            + _hash(_encode([S, _dump(protocol), p["candidate_id"]])),
+        )
+        conclusion, reason = _conclude(p, values, selected.object_id)
+    elif previous is None:
         winner = "candidate" if _mean(values) > 0 else "baseline"
         selected = ScientificRef(
             object_type="Candidate",
@@ -319,6 +339,8 @@ def _compute(
     else:
         selected = ScientificRef.model_validate(previous["selected"])
         conclusion, reason = _conclude(p, values, selected.object_id)
+    if phase == "final" and p["direction"] == "min" and baseline_mean <= Fraction(p["mid"]):
+        conclusion, reason = "insufficient", "insufficient_headroom"
     record = {
         "phase": phase,
         "protocol": _dump(protocol),
@@ -326,7 +348,7 @@ def _compute(
         "selection": _dump(selection),
         "selected": _dump(selected),
         "conclusion": conclusion,
-        "reasons": [reason],
+        "reasons": [reason, "prespecified_candidate"] if fixed else [reason],
         **stats,
     }
     record["digest"] = _hash(_encode([S, record]))
@@ -506,7 +528,8 @@ class Gate:
         _scope(S)
         _require(isinstance(protocol, ScientificRef))
         docs = self._documents(S, self._ledger(S))
-        phase = "development" if selection is None else "final"
+        fixed = _protocol(S, docs, protocol).get("selection_mode") == "prespecified"
+        phase = "development" if selection is None and not fixed else "final"
         record, _ = _compute(S, docs, phase, protocol, sources, selection)
         return {k: record[k] for k in ("metrics", "independent_units", "draws", "digest")}
 
