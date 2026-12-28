@@ -11,7 +11,7 @@ from danus_ai.bootstrap import build
 from danus_ai.contracts.references import RecordLocator, ScientificRef
 from danus_ai.storage import execution_store, task_ledger
 from danus_ai.study.connector import generate, responses
-from danus_ai.study.plan import digest, encode, make_plan, material, ok
+from danus_ai.study.plan import digest, encode, material, ok
 from tests.storage.test_candidate_slice import store as base_store  # noqa: F401
 
 pytestmark = pytest.mark.skipif(os.getenv("DANUS_P13_TEST") != "1", reason="WSL only")
@@ -31,7 +31,31 @@ def test_handoff(request: pytest.FixtureRequest, mode: str) -> None:
         object_id="fake-snapshot",
         content_version="model:v1:" + digest(b"fake-snapshot"),
     )
-    plan = make_plan("比较先列验收要点和直接编码的首次失败率")
+    plan: dict[str, Any] = {
+        "text": "local",
+        "units": [
+            {
+                "id": "first",
+                "spec": "integer product",
+                "split": "final",
+                "per_call": 1000,
+                "max_output_tokens": 128,
+                "templates": {"baseline": "A {spec}", "candidate": "B {spec}"},
+            }
+        ],
+        "protocol": dict(
+            unit="task",
+            min_units=2,
+            mid="0.05",
+            direction="min",
+            rule="interval",
+            uncertainty="paired95",
+            stop="fixed",
+            split="fixed",
+            metric="loss",
+            tolerance="0.00000001",
+        ),
+    }
     plan["model"] = profile.object_id
     body = encode(plan)
     protocol = encode(plan["protocol"])

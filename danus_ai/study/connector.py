@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from hashlib import sha256
 from typing import Any, Protocol
 
 from danus_ai.contracts.execution_records import InvocationRecord
 from danus_ai.contracts.references import RecordLocator, ScientificRef
+
+_ARMS = ("baseline", "candidate")
+_MAX = 2**63 - 1
 
 
 class _Result(Protocol):
@@ -49,6 +53,7 @@ def _object(body: bytes) -> dict[str, Any]:
         raise ValueError("expected bytes")
     try:
         value = json.loads(body.decode(), object_pairs_hook=_unique)
+        _encode(value)
     except (ValueError, RecursionError) as exc:
         raise ValueError("invalid JSON") from exc
     if type(value) is not dict:
@@ -65,10 +70,16 @@ def _request(payload: bytes) -> dict[str, Any]:
         raise ValueError("invalid model")
     if type(prompt) is not str or not prompt.strip():
         raise ValueError("invalid prompt")
-    # The host must guarantee the total bound, including provider framing overhead.
-    if type(maximum) is not int or maximum <= 0 or len(prompt.encode()) + maximum > 1000:
-        raise ValueError("request exceeds reservation")
+    if type(maximum) is not int or maximum <= 0 or len(prompt.encode()) + maximum > _MAX:
+        raise ValueError("invalid output bound")
     return request
+
+
+def _budget(config: dict[str, Any]) -> tuple[int, int]:
+    per_call, maximum = config.get("per_call"), config.get("max_output_tokens")
+    if type(per_call) is not int or type(maximum) is not int or not 0 < maximum < per_call <= _MAX:
+        raise ValueError("invalid call budget")
+    return per_call, maximum
 
 
 def _version(model: str) -> str:
@@ -86,46 +97,64 @@ def _reply(model: str, source: str, total: int, success: bool) -> dict[str, Any]
     }
 
 
-def _expressions() -> dict[str, str]:
-    return {
-        "square": "x*x",
-        "double": "x+x",
-        "negate": "-x",
-        "absolute": "abs(x)",
-        "increment": "x+1",
-        "decrement": "x-1",
-        "cube": "x*x*x",
-        "triple": "x*3",
-        "zero": "0",
-        "identity": "x",
-    }
+def render(plan: dict[str, Any], unit: dict[str, Any], arm: str) -> str:
+    templates, spec = plan.get("templates"), unit.get("spec")
+    if arm not in _ARMS or type(templates) is not dict or set(templates) != set(_ARMS):
+        raise ValueError("invalid templates or arm")
+    if type(spec) is not str or not spec.strip():
+        raise ValueError("invalid specification")
+    for template in templates.values():
+        if type(template) is not str or re.fullmatch(r"[^{}]*\{spec\}[^{}]*", template) is None:
+            raise ValueError("invalid template")
+    if templates["baseline"] == templates["candidate"]:
+        raise ValueError("identical templates")
+    selected: str = templates[arm]
+    return selected.replace("{spec}", spec)
 
 
-def _instruction(arm: str) -> str:
-    if arm == "baseline":
-        return "直接编码。仅输出一个 def solve(x) 函数，函数体仅含一条 return 语句。"
-    if arm == "candidate":
-        return "先列验收要点再编码。仅输出 def solve(x)，只含一条 return。"
-    raise ValueError("invalid arm")
+def recorded(plan: dict[str, Any], replies: dict[str, Any]) -> Callable[[bytes], dict[str, Any]]:
+    per_call, maximum = _budget(plan)
+    model, units = plan.get("model"), plan.get("units")
+    if type(model) is not str or not model.strip() or type(units) is not list or not units:
+        raise ValueError("invalid recording plan")
+    if type(replies) is not dict:
+        raise ValueError("invalid recordings")
+    sources: dict[str, str] = {}
+    seen: set[str] = set()
+    for unit in units:
+        if type(unit) is not dict:
+            raise ValueError("invalid unit")
+        uid = unit.get("id")
+        if type(uid) is not str or uid in seen:
+            raise ValueError("invalid unit id")
+        seen.add(uid)
+        pair = replies.get(uid)
+        if type(pair) is not dict or set(pair) != set(_ARMS):
+            raise ValueError("invalid recorded arms")
+        for arm in _ARMS:
+            prompt = render(plan, unit, arm)
+            source = pair[arm]
+            if prompt in sources or len(prompt.encode()) + maximum > per_call:
+                raise ValueError("ambiguous or oversized prompt")
+            if type(source) is not str or len(source.encode()) > maximum:
+                raise ValueError("invalid recorded source")
+            sources[prompt] = source
+    if set(replies) != seen:
+        raise ValueError("recording coverage mismatch")
 
+    def transport(payload: bytes) -> dict[str, Any]:
+        request = _request(payload)
+        prompt: str = request["input"]
+        if (
+            request["model"] != model
+            or request["max_output_tokens"] != maximum
+            or prompt not in sources
+        ):
+            raise ValueError("unrecorded request")
+        source = sources[prompt]
+        return _reply(model, source, len(prompt.encode()) + len(source.encode()), True)
 
-def stub(payload: bytes) -> dict[str, Any]:
-    """Local deterministic transport. One UTF-8 byte is one simulated token."""
-    request = _request(payload)
-    if request["model"] != "stub-v1":
-        raise ValueError("unsupported local model")
-    prompt: str = request["input"]
-    lines = prompt.split("\n")
-    if len(lines) != 3 or lines[2] not in (_instruction("baseline"), _instruction("candidate")):
-        raise ValueError("invalid local prompt")
-    operation = lines[0].removeprefix("任务：")
-    expression = _expressions().get(operation)
-    if expression is None or lines[0] != "任务：" + operation or not lines[1].strip():
-        raise ValueError("unsupported task")
-    source = f"def solve(x):\n    return {expression}\n"
-    if len(source.encode()) > request["max_output_tokens"]:
-        return _reply("stub-v1", "", len(prompt.encode()), False)
-    return _reply("stub-v1", source, len(prompt.encode()) + len(source.encode()), True)
+    return transport
 
 
 def _source(reply: dict[str, Any]) -> str | None:
@@ -156,7 +185,7 @@ def _source(reply: dict[str, Any]) -> str | None:
 def responses(
     send: Callable[[bytes], dict[str, Any]] | _Client,
 ) -> Callable[[bytes], dict[str, Any]]:
-    """Adapt a single-shot JSON sender or an injected SDK client with retries disabled."""
+    """Adapt a single-shot sender or an injected SDK client with retries disabled."""
     if not callable(send) and getattr(send, "max_retries", None) != 0:
         raise ValueError("client must disable retries")
 
@@ -178,7 +207,7 @@ def responses(
         if not isinstance(reply, dict) or not isinstance(reply.get("usage"), dict):
             raise RuntimeError("pending: unknown usage")
         total = reply["usage"].get("total_tokens")
-        if type(total) is not int or not 0 <= total < 2**63:
+        if type(total) is not int or not 0 <= total <= _MAX:
             raise RuntimeError("pending: unknown usage")
         model = reply.get("model")
         source = _source(reply)
@@ -222,7 +251,13 @@ def _read(ledger: Any, scope: tuple[str, str, str, int], ref: Any, name: str) ->
     body = matches[0].body
     if type(body) is not bytes or _digest(body) != ref.get("digest"):
         raise RuntimeError("response digest mismatch")
-    return _object(body)
+    try:
+        value = _object(body)
+    except ValueError as exc:
+        raise RuntimeError("invalid response JSON") from exc
+    if set(value) != {"model", "version", "source", "total_tokens"}:
+        raise RuntimeError("invalid response fields")
+    return value
 
 
 def generate(
@@ -236,7 +271,6 @@ def generate(
     *,
     approved_bound: Callable[[bytes], int] | None = None,
 ) -> str:
-    """Use the gateway's durable dispatch and settlement for one unit and arm."""
     if (
         type(S) is not tuple
         or len(S) != 4
@@ -251,23 +285,31 @@ def generate(
         or profile.content_version != _version(profile.object_id)
     ):
         raise ValueError("invalid model profile")
-    if not isinstance(unit, dict):
+    if type(unit) is not dict or set(unit) != {
+        "id",
+        "split",
+        "spec",
+        "templates",
+        "per_call",
+        "max_output_tokens",
+    }:
         raise ValueError("invalid unit")
-    uid, op, spec = unit.get("id"), unit.get("op"), unit.get("spec")
-    operations = tuple(_expressions())
-    if not isinstance(op, str) or op not in operations or uid != f"u{operations.index(op)}":
-        raise ValueError("invalid task")
-    if not isinstance(spec, str) or not spec.strip() or len(spec.splitlines()) != 1:
-        raise ValueError("invalid specification")
-    prompt = f"任务：{op}\n{spec.strip()}\n{_instruction(arm)}"
-    payload = _encode({"model": profile.object_id, "input": prompt, "max_output_tokens": 128})
+    uid = unit["id"]
+    if type(uid) is not str or re.fullmatch(r"[A-Za-z0-9_-]{1,64}", uid) is None:
+        raise ValueError("invalid unit id")
+    if unit["split"] not in ("development", "final"):
+        raise ValueError("invalid split")
+    per_call, maximum = _budget(unit)
+    prompt = render(unit, unit, arm)
+    if len(prompt.encode()) + maximum > per_call:
+        raise ValueError("request exceeds reservation")
+    payload = _encode({"model": profile.object_id, "input": prompt, "max_output_tokens": maximum})
     _request(payload)
-    # Only trusted host policy may validate exact outbound bytes and total framing.
     if profile.object_id != "stub-v1":
         if approved_bound is None:
             raise ValueError("no approved request bound")
         bound = approved_bound(payload)
-        if type(bound) is not int or not 128 <= bound <= 1000:
+        if type(bound) is not int or not maximum <= bound <= per_call:
             raise ValueError("unbounded request")
     identity = _digest(_encode([S, uid, arm]))
     locator = RecordLocator(record_type="InvocationRecord", record_id=identity, revision=1)
@@ -283,7 +325,7 @@ def generate(
         cost_ref=None,
         usage_ref=None,
     )
-    hold = _value(api.reserve(S, invocation, 1000, grant, identity))
+    hold = _value(api.reserve(S, invocation, per_call, grant, identity))
     if hold.get("invocation") != locator:
         raise RuntimeError("reservation mismatch")
     result = _value(api.invoke(S, locator, payload, [], grant, identity))
@@ -295,12 +337,22 @@ def generate(
         raise RuntimeError("model invocation failed")
     name = "model/calls/" + _digest(identity.encode()) + "/response"
     body = _read(ledger, S, result.get("response"), name)
-    total = body.get("total_tokens")
-    if type(total) is not int or total != result.get("actual_tokens") or not 0 <= total <= 1000:
+    total = body["total_tokens"]
+    actual = result.get("actual_tokens")
+    if (
+        type(total) is not int
+        or type(actual) is not int
+        or total != actual
+        or not 0 <= total <= per_call
+    ):
         raise RuntimeError("invalid settled usage")
-    if body.get("model") != profile.object_id or body.get("version") != profile.content_version:
+    if body["model"] != profile.object_id or body["version"] != profile.content_version:
         raise RuntimeError("model version mismatch")
-    source = body.get("source")
+    source = body["source"]
     if not isinstance(source, str) or not source.strip():
         raise RuntimeError("missing model source")
+    if profile.object_id == "stub-v1":
+        size = len(source.encode())
+        if size > maximum or total != len(prompt.encode()) + size:
+            raise RuntimeError("invalid recorded usage")
     return source

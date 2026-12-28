@@ -1,0 +1,14 @@
+{
+  "q0": {
+    "baseline": "def solve(x):\n    return None\n",
+    "candidate": "def solve(x):\n    return sorted(x.keys())\n"
+  },
+  "q1": {
+    "baseline": "def solve(x):\n    return None\n",
+    "candidate": "def solve(x):\n    r = []\n    for v in x:\n        if v:\n            r.append(v)\n    return r\n"
+  },
+  "q2": {
+    "baseline": "def solve(x):\n    return None\n",
+    "candidate": "def solve(x):\n    return x[::-1]\n"
+  }
+}

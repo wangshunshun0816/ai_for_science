@@ -61,7 +61,9 @@ def _study_seed(store: Any, tenant_id: str, project_id: str, /) -> None:
     )
 
 
-def _study_run(plan: dict[str, Any], run: Any, task_id: str, /) -> dict[str, Any]:
+def _study_run(
+    hidden: dict[str, Any], replies: dict[str, Any], plan: dict[str, Any], run: Any, task_id: str, /
+) -> dict[str, Any]:
     import sys
     import time
     from typing import cast
@@ -69,7 +71,7 @@ def _study_run(plan: dict[str, Any], run: Any, task_id: str, /) -> dict[str, Any
     from danus_ai.contracts.references import RecordLocator, ScientificRef
     from danus_ai.storage import execution_store, task_ledger
     from danus_ai.storage.candidates import CandidateStore
-    from danus_ai.study.connector import generate, stub
+    from danus_ai.study.connector import generate, recorded, render
     from danus_ai.study.plan import digest, encode, execute
     from danus_ai.study.runner import run_pairs
 
@@ -82,12 +84,11 @@ def _study_run(plan: dict[str, Any], run: Any, task_id: str, /) -> dict[str, Any
     task = RecordLocator(record_type="ResearchTask", record_id=task_id, revision=1)
     ledger = task_ledger.TaskLedger(execution_store.TaskFacts(store, scope[0], scope[1], task))
     grant = RecordLocator(record_type="AuthorizationGrant", record_id=task_id, revision=1)
-    if plan["model"] != "stub-v1":
-        raise ValueError("LOCAL_STUB_REQUIRED")
+
     profile = ScientificRef(
         object_type="ModelProfile",
-        object_id="stub-v1",
-        content_version="model:v1:" + digest(b"stub-v1"),
+        object_id=plan["model"],
+        content_version="model:v1:" + digest(plan["model"].encode()),
     )
     protocol_hash = digest(encode(plan["protocol"]))
     protocol = ScientificRef(
@@ -103,23 +104,57 @@ def _study_run(plan: dict[str, Any], run: Any, task_id: str, /) -> dict[str, Any
             raise ValueError("SCOPE_DENIED")
         return {
             "expires": expires,
-            "requirement_digest": task_id,
+            "requirement_digest": digest(plan["id"].encode()),
             "model": profile,
             "limit": plan["limit"],
             "data": dict(manifest),
             "fields": ["model", "input", "max_output_tokens"],
         }
 
-    api = build(store, authority, stub)
+    api = build(store, authority, recorded(plan, replies))
+
+    def approved(payload: bytes) -> int:
+        import json
+
+        req = json.loads(payload)
+        if (
+            set(req) != {"model", "input", "max_output_tokens"}
+            or req["model"] != plan["model"]
+            or req["max_output_tokens"] != plan["max_output_tokens"]
+        ):
+            raise ValueError("request mismatch")
+        if not any(
+            render(plan, u, a) == req["input"] for u in plan["units"] for a in plan["templates"]
+        ):
+            raise ValueError("prompt mismatch")
+        return int(plan["per_call"])
 
     def generate_local(unit: dict[str, Any], arm: str, /) -> str:
-        return generate(api, ledger, scope, grant, profile, unit, arm)
+        return generate(
+            api,
+            ledger,
+            scope,
+            grant,
+            profile,
+            {**unit, **{k: plan[k] for k in ("templates", "per_call", "max_output_tokens")}},
+            arm,
+            approved_bound=approved,
+        )
 
     def progress(checkpoint: str, /) -> None:
         print(f"checkpoint={checkpoint}", file=sys.stderr, flush=True)
 
     return execute(
-        plan, run, api, ledger, scope, grant, protocol, run_pairs, generate_local, progress
+        plan,
+        run,
+        api,
+        ledger,
+        scope,
+        grant,
+        protocol,
+        lambda *args: run_pairs(*args, hidden=hidden),
+        generate_local,
+        progress,
     )
 
 
@@ -129,17 +164,18 @@ def _study_main() -> int:
     import sys
     from pathlib import Path
 
-    from danus_ai.study.plan import digest, encode, make_plan
+    from danus_ai.study.manifest import load
+    from danus_ai.study.plan import digest, encode
 
     previous = os.umask(0o077)
     try:
-        if len(sys.argv) != 2:
-            raise ValueError("需要一条本地比较需求")
-        plan = make_plan(sys.argv[1])
-        task_id = digest(sys.argv[1].encode("utf-8"))
+        if len(sys.argv) != 3:
+            raise ValueError("usage: python -m danus_ai.bootstrap STUDY.json SHA256")
+        plan, hidden, replies = load(Path(sys.argv[1]), sys.argv[2])
+        task_id = digest(plan["id"].encode())
         from danus_ai.storage.local_paths import check_run, storage_root
 
-        root = Path.home() / ".danus-study"
+        root = Path.home() / ".danus-locked"
         root.mkdir(mode=0o700, exist_ok=True)
         with storage_root(root):
             run = root / f"slice-{task_id}"
@@ -152,7 +188,22 @@ def _study_main() -> int:
                 except BlockingIOError as exc:
                     raise RuntimeError("STUDY_ALREADY_RUNNING") from exc
                 check_run(run)
-                result = _study_run(plan, run, task_id)
+                # Immutable lock by logical identity before submitting a task or dispatching.
+                marker = run / "study.sha256"
+                if not marker.exists():
+                    temp = run / "study.new"
+                    with os.fdopen(
+                        os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600),
+                        "w",
+                    ) as stream:
+                        stream.write(sys.argv[2])
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    os.replace(temp, marker)
+                    os.fsync(descriptor)
+                if marker.is_symlink() or marker.read_text() != sys.argv[2]:
+                    raise ValueError("LOCK_MISMATCH")
+                result = _study_run(hidden, replies, plan, run, task_id)
                 print(encode(result).decode("utf-8"), flush=True)
             finally:
                 os.close(descriptor)

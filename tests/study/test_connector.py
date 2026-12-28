@@ -1,17 +1,18 @@
 import json
+from hashlib import sha256
 from typing import Any
 
 import pytest
 
-from danus_ai.study.connector import responses, stub
+from danus_ai.study.connector import recorded, render, responses
 
 
-def _payload(prompt: str = "solve") -> bytes:
-    return json.dumps({"model": "stub-v1", "input": prompt, "max_output_tokens": 128}).encode()
+def _payload(prompt: str = "solve", model: str = "stub-v1", maximum: int = 128) -> bytes:
+    return json.dumps({"model": model, "input": prompt, "max_output_tokens": maximum}).encode()
 
 
 def _reply(model: str) -> dict[str, Any]:
-    part = {"type": "output_text", "text": "def solve(x): return x*x"}
+    part = {"type": "output_text", "text": "def solve(x): return x"}
     return {
         "model": model,
         "usage": {"total_tokens": 42},
@@ -19,12 +20,65 @@ def _reply(model: str) -> dict[str, Any]:
     }
 
 
-def test_local_source() -> None:
-    prompt = "任务：square\n实现整数平方 solve(x)。\n直接编码。"
-    prompt += "仅输出一个 def solve(x) 函数，函数体仅含一条 return 语句。"
-    reply = stub(_payload(prompt))
-    assert reply["outcome"] == "success"
-    assert json.loads(reply["response"])["source"] == "def solve(x):\n    return x*x\n"
+def _plan() -> dict[str, Any]:
+    return {
+        "model": "stub-v1",
+        "templates": {"baseline": "X {spec}", "candidate": "Y {spec}"},
+        "units": [{"id": "t1", "spec": "字\n{spec} ", "split": "final"}],
+        "per_call": 160,
+        "max_output_tokens": 128,
+    }
+
+
+def _sources() -> dict[str, dict[str, str]]:
+    return {"t1": {"baseline": "def solve(): return '字'", "candidate": "def solve(): pass"}}
+
+
+def test_recorded() -> None:
+    plan, replies = _plan(), _sources()
+    transport = recorded(plan, replies)
+    for arm, prefix in (("baseline", "X "), ("candidate", "Y ")):
+        prompt = render(plan, plan["units"][0], arm)
+        assert prompt == prefix + "字\n{spec} "
+        source = replies["t1"][arm]
+        result = transport(_payload(prompt))
+        assert result == transport(_payload(prompt))
+        assert result["outcome"] == "success"
+        assert result["actual_tokens"] == len((prompt + source).encode())
+        assert json.loads(result["response"]) == {
+            "model": "stub-v1",
+            "version": "model:v1:" + sha256(b"stub-v1").hexdigest(),
+            "source": source,
+            "total_tokens": result["actual_tokens"],
+        }
+
+
+def test_recording_rejects_drift() -> None:
+    transport = recorded(_plan(), _sources())
+    prompt = "X 字\n{spec} "
+    for payload in (
+        _payload(prompt.strip()),
+        _payload(prompt, "other"),
+        _payload(prompt, maximum=1),
+    ):
+        with pytest.raises(ValueError):
+            transport(payload)
+
+
+def test_recording_limits_and_collisions() -> None:
+    plan, replies = _plan(), _sources()
+    plan["per_call"] = 129
+    with pytest.raises(ValueError):
+        recorded(plan, replies)
+    plan["per_call"] = 2000
+    plan["units"][0]["spec"] = "字" * 400
+    recorded(plan, replies)
+    replies["t1"]["baseline"] = "字" * 43
+    with pytest.raises(ValueError):
+        recorded(plan, replies)
+    plan["units"].append({"id": "t2", "spec": "字" * 400, "split": "final"})
+    with pytest.raises(ValueError):
+        recorded(plan, {"t1": _sources()["t1"], "t2": _sources()["t1"]})
 
 
 def test_mismatch_preserves_usage() -> None:
@@ -34,7 +88,7 @@ def test_mismatch_preserves_usage() -> None:
     assert json.loads(result["response"])["model"] == "other"
 
 
-def test_unknown_once_and_oversize() -> None:
+def test_unknown_once_and_invalid_requests() -> None:
     calls: list[bytes] = []
 
     def send(payload: bytes) -> dict[str, Any]:
@@ -42,8 +96,15 @@ def test_unknown_once_and_oversize() -> None:
         return {}
 
     transport = responses(send)
-    with pytest.raises(ValueError):
-        transport(_payload("字" * 400))
+    for payload in (
+        _payload(maximum=2**63),
+        _payload()[:-1] + b',"input":"solve"}',
+        _payload()[:-1] + b',"extra":0}',
+        b"\xff",
+        b'{"model":"m","input":"p","max_output_tokens":true}',
+    ):
+        with pytest.raises(ValueError):
+            transport(payload)
     with pytest.raises(RuntimeError, match="pending"):
         transport(_payload())
     assert calls == [_payload()]
@@ -66,8 +127,11 @@ def test_injected_sdk() -> None:
         responses = Endpoint()
 
     client = Client()
-    assert responses(client)(_payload())["outcome"] == "success"
-    assert calls == [json.loads(_payload())]
+    transport = responses(client)
+    assert transport(_payload())["outcome"] == "success"
     client.max_retries = 1
     with pytest.raises(ValueError):
         responses(client)
+    with pytest.raises(RuntimeError, match="pending"):
+        transport(_payload())
+    assert calls == [json.loads(_payload())]

@@ -1,7 +1,17 @@
-# 执行层增量接口 v1　仅限 WSL 本地替身
-目标一归档结论：首版代码生成显著加速，可合入总时间收益未证实，主要瓶颈是验收、返工和集成。S 仅归档。
-禁改既有公共端口、契约、数据库。Python 3.12、严格类型、仅标准库和现有依赖。新增 danus_ai.study 包内可互引及引用 contracts，只有 bootstrap.py 可跨组件。错误用 ValueError 或 RuntimeError 拒绝。全部位置参数。
-A study.plan.make_plan(text:str)->dict。只支持写代码前列出验收要点与直接编码的比较，中文需求如“比较先列验收要点和直接编码的首次失败率，6个任务”。可选数字 6..10（含开发集2个，不写默认6），拒绝不相关、冲突或越界请求。结构 {"text":text,"units":[{"id":"u0","split":"development","op":"square","spec":"..."}...],"model":"stub-v1","limit":12000,"protocol":dict}。id 从u0顺序，op 从 square,double,negate,absolute,increment,decrement,cube,triple,zero,identity 依次取，明文 spec 明确 solve(x) 对整数 x 的任务，不含测试。后续 split=final。protocol 与既有 paired95 协议相同，方向 min、mid="0.05"、min_units=4、独立单位为题、每题每臂一次，按 t 区间。每臂预扣1000，limit=2000*题数。
-B study.runner.run_pairs(plan:dict,ledger:Any,generate:Callable[[dict,str],str],progress:Callable[[str],None])->dict[str,str]。固定 baseline、candidate 两臂，逐题调用 generate(unit,arm) 得唯一 Python 源码，仅支持单个 def solve(x): return 整数表达式，允许 abs(x)。真实断网无宿主文件沙箱、限时限资源，宿主持有隐藏输入及期望并按全通过计0否则1，非法代码计1，基础设施或模型失败中止。ledger.evidence() 的 Entry 有 name,body:bytes,kind；ledger.save("raw",name,body,sha256hex)。每臂不可变检查点 runtime/checkpoints/<id>-<arm>，包含绑定计划的摘要、代码及可复算观察；回读核验，已完成不重复调用，保存后 progress("u0-baseline")。两个最终汇总名称返回 {"development":"runtime/raw/development","final":"runtime/raw/final"}，正文 JSON {split,direction:"min",rows:[{unit:id,baseline:0或1,candidate:0或1}]}。终验不得用于开发选择。
-C study.connector.stub(payload:bytes)->dict，为现有 build 的本地 transport。generate(api,ledger,S,grant,profile,unit:dict,arm:str)->str 用 api.reserve、invoke、已有结算和账本；S=(tenant,project,task,1)，profile 为 ScientificRef(object_type="ModelProfile",object_id="stub-v1",content_version="model:v1:"+sha256(model bytes))。请求仅 model,input,max_output_tokens，字段由宿主白名单授权，input 为提示文本，包含题意和臂指令，无答案、测试或其他数据。替身按任务生成正确的简短 solve 源码，两臂服从同一规则，不植入结果。实际模型和用量取响应，写 model/，版本不符已知用量仍结算但拒绝执行，未知暂停不重发。responses(send:Callable[[bytes],dict])->Callable[[bytes],dict] 适配宿主注入的 Responses API 单次无重试 JSON 请求，返回 gateway transport 格式，测试仅假发送器。CLI 禁用外网和真实供应商。
-A 增量追加 bootstrap.py，python -m danus_ai.bootstrap '比较先列验收要点和直接编码的首次失败率，6个任务'，完全相同需求重跑恢复。示例：make_plan → 本地受控存储和模拟授权 → build(store,authority,stub).submit(计划与锁定协议) → run_pairs(plan,ledger,lambda unit,arm:generate(api,ledger,S,grant,profile,unit,arm),progress) → evaluate development 冻结选择 → evaluate final → explain、report。每次 progress 向 stderr 刷新 checkpoint=<id>-<arm>。stdout 单个 JSON {status:"reported",run:绝对目录,conclusion,selected:字符串,budget:{spent,held,limit,confirmed_calls,...},rows:题数,report:报告摘要,model:"stub-v1"}。planned=协议输入已核验，running=按检查点推进，pending=未知等待对账，reported=仅审阅。相同任务并发互斥；任何错误非零退出，不自动登记。示例输入不代表真实研究或有效性结论。
+# 运行锁定说明文件
+以 dba99d8 为基线，先应用证据关口补丁，再应用通用执行补丁。CLI 只使用本地录制回复，不读 API 密钥。仅在 Ubuntu WSL、UID/GID 1000、本地 ext4、bubblewrap、系统 Python 3、libseccomp.so.2 环境实测。项目使用 Python 3.12。
+
+```bash
+umask 077
+uv sync --locked --no-build-isolation --no-editable
+for topic in checklist wording; do
+  dir=examples/$topic
+  .venv/bin/python -I -m danus_ai.bootstrap "$dir/study.json" "$(cat "$dir/lock.sha256")"
+done
+```
+
+实际研究必须使用独立可信渠道批准的摘要。示例摘要与示例同目录只作演示，不能证明外部授权。说明结构见 EXECUTION.md。首次运行在 ~/.danus-locked 按 id 固定原始说明摘要。原文和两份侧文件不变时重复调用可恢复；未知发送保持预扣并停止。同一 id 换模式或其他字节变更一律拒绝。单纯更换 id 是新任务。
+
+scoring 可选 exact-json-first-failure（任一用例失败即整题计 1）和 exact-json-failure-share（失败用例比例，仍按题等权）。前者示例两臂均正确，后者使用故意错误的基线验证正例。预指定协议把 candidate_id 固定为 candidate，该名称指向随说明一起锁定的候选模板。两组提示仅用模板和公开题面。请勿在公开文本自行嵌入答案或私有测试。示例不用于正式任务、校准或推断效果。
+
+宿主读取 private.json 和 replies.json，两者必须与锁定摘要对应，均不挂入沙箱。每个新进程只见解答和当前入参。默认无网络，最小只读运行环境，执行阶段系统调用白名单，CPU 1 秒、地址空间 96 MiB、墙钟 4 秒。支持单个 solve 函数的受限 Python 子集，禁止导入、文件、动态执行、任意属性和系统访问。判分仅比较 JSON，数字类型须一致。发生基础设施故障则中断。该隔离属于本地防御措施，未经敌对多租户审计。运行结果和报告仅供审阅。

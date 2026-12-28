@@ -1,0 +1,44 @@
+{
+  "id": "demo1",
+  "templates": {
+    "baseline": "{spec} 请提交 Python solve 函数源码。",
+    "candidate": "请提交 Python solve 函数源码。{spec}"
+  },
+  "units": [
+    {
+      "id": "q0",
+      "spec": "输入字典，输出排序后的键列表。",
+      "split": "development"
+    },
+    {
+      "id": "q1",
+      "spec": "输入字符串列表，返回非空项，顺序不变。",
+      "split": "final"
+    },
+    {
+      "id": "q2",
+      "spec": "输入字符串，返回逆序字符串。",
+      "split": "final"
+    }
+  ],
+  "scoring": "exact-json-failure-share",
+  "model": "stub-v1",
+  "limit": 6000,
+  "per_call": 1000,
+  "max_output_tokens": 400,
+  "protocol": {
+    "unit": "task",
+    "mid": "0.05",
+    "min_units": 2,
+    "uncertainty": "paired95",
+    "rule": "interval",
+    "metric": "loss",
+    "direction": "min",
+    "tolerance": "0.00000001",
+    "stop": "fixed",
+    "split": "fixed",
+    "selection_mode": "development"
+  },
+  "private_sha256": "f0a49296b45b40f546bc1185c2a79ab073996f906182b0fbaae66640364022cc",
+  "replies_sha256": "79814e6f440acf4cb8fb454b7b5d642fa245741340311a1e9aa3e5cf1e02af34"
+}

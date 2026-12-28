@@ -1,0 +1,45 @@
+{
+  "id": "demo0",
+  "templates": {
+    "baseline": "直接返回 Python 函数 solve 的源码。{spec}",
+    "candidate": "先列出要检查的验收要点后编码，只返回 solve 的源码。{spec}"
+  },
+  "units": [
+    {
+      "id": "q0",
+      "spec": "输入字符串，返回去首尾空白并转小写的字符串。",
+      "split": "final"
+    },
+    {
+      "id": "q1",
+      "spec": "输入整数列表，返回非负整数的和。",
+      "split": "final"
+    },
+    {
+      "id": "q2",
+      "spec": "输入字符串列表，返回每个词出现的次数，输出字典。",
+      "split": "final"
+    }
+  ],
+  "scoring": "exact-json-first-failure",
+  "model": "stub-v1",
+  "limit": 6000,
+  "per_call": 1000,
+  "max_output_tokens": 400,
+  "protocol": {
+    "unit": "task",
+    "mid": "0.05",
+    "min_units": 2,
+    "uncertainty": "paired95",
+    "rule": "interval",
+    "metric": "loss",
+    "direction": "min",
+    "tolerance": "0.00000001",
+    "stop": "fixed",
+    "split": "fixed",
+    "selection_mode": "prespecified",
+    "candidate_id": "candidate"
+  },
+  "private_sha256": "a157f4d1eb2cc4fe3deafc00207a9e0afdb2279e9c08fcff3241ccfd4db88ae6",
+  "replies_sha256": "a88eb3a9dd6f7d84a777c7d8e98bb80c1252ccd715dae6cd589e3206ef348ecb"
+}

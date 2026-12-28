@@ -1,0 +1,14 @@
+{
+  "q0": {
+    "baseline": "def solve(x):\n    return x.strip().lower()\n",
+    "candidate": "def solve(x):\n    return x.strip().lower()\n"
+  },
+  "q1": {
+    "baseline": "def solve(x):\n    s = 0\n    for v in x:\n        if v >= 0:\n            s += v\n    return s\n",
+    "candidate": "def solve(x):\n    s = 0\n    for v in x:\n        if v >= 0:\n            s += v\n    return s\n"
+  },
+  "q2": {
+    "baseline": "def solve(x):\n    out = {}\n    for word in x:\n        out[word] = out.get(word, 0) + 1\n    return out\n",
+    "candidate": "def solve(x):\n    out = {}\n    for word in x:\n        out[word] = out.get(word, 0) + 1\n    return out\n"
+  }
+}

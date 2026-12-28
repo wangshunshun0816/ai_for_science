@@ -29,76 +29,32 @@ class Ledger:
         return True
 
 
-def _plan() -> dict[str, Any]:
-    ops = ("square", "double", "negate", "absolute", "increment", "decrement")
-    return {
-        "text": "比较先列验收要点和直接编码的首次失败率，6个任务",
-        "model": "stub-v1",
-        "limit": 12000,
-        "protocol": {"direction": "min"},
-        "units": [
-            {
-                "id": f"u{i}",
-                "split": "development" if i < 2 else "final",
-                "op": op,
-                "spec": f"solve(x): {op}",
-            }
-            for i, op in enumerate(ops)
-        ],
-    }
-
-
-def test_resume_and_verify(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_resume_and_tamper() -> None:
     ledger = Ledger()
+    plan = {
+        "scoring": "exact-json-first-failure",
+        "units": [{"id": "q", "split": "final", "spec": "return argument"}],
+    }
+    hidden = {"q": [{"args": [1], "expected": 1}]}
     calls: list[str] = []
-    events: list[str] = []
-
-    def sandbox(code: list[int | str], inputs: list[int]) -> list[int | None]:
-        assert code == ["x", "x", "*"]
-        return [x * x for x in inputs]
 
     def generate(unit: dict[str, Any], arm: str) -> str:
-        calls.append(f"{unit['id']}-{arm}")
-        return "def solve(x): return x*x" if arm == "baseline" else "invalid"
+        calls.append(arm)
+        return "def solve(x): return x"
 
-    def progress(key: str) -> None:
-        assert f"runtime/checkpoints/{key}" in ledger.entries
-        events.append(key)
-        if len(events) == 1:
-            raise RuntimeError("interrupted")
+    def stop(_: str) -> None:
+        raise RuntimeError("interrupt")
 
-    monkeypatch.setattr(runner, "_sandbox", sandbox)
-    plan = _plan()
-    with pytest.raises(RuntimeError, match="interrupted"):
-        runner.run_pairs(plan, ledger, generate, progress)
-    names = runner.run_pairs(plan, ledger, generate, progress)
-    assert runner.run_pairs(plan, ledger, generate, progress) == names
-    assert calls == events and len(set(calls)) == len(calls) == 12
-    dev = json.loads(ledger.entries[names["development"]].body)
-    assert dev["rows"] == [
-        {"unit": "u0", "baseline": 0, "candidate": 1},
-        {"unit": "u1", "baseline": 1, "candidate": 1},
+    with pytest.raises(RuntimeError, match="interrupt"):
+        runner.run_pairs(plan, ledger, generate, stop, hidden=hidden)
+    names = runner.run_pairs(plan, ledger, generate, print, hidden=hidden)
+    assert calls == ["baseline", "candidate"]
+    assert json.loads(ledger.entries[names["final"]].body)["rows"] == [
+        {"unit": "q", "baseline": 0, "candidate": 0}
     ]
-    assert len(json.loads(ledger.entries[names["final"]].body)["rows"]) == 4
-    key = "runtime/checkpoints/u0-baseline"
+    key = "runtime/checkpoints/q-baseline"
     entry = ledger.entries[key]
     ledger.entries[key] = entry._replace(body=entry.body.replace(b'"score":0', b'"score":1'))
     with pytest.raises(RuntimeError, match="verification"):
-        runner.run_pairs(plan, ledger, generate, progress)
-    assert len(calls) == 12
-
-
-@pytest.mark.parametrize("expr", ["x**2", "x.a", "True", "abs(-x)", "open('a')", "x/2"])
-def test_reject_expression(expr: str) -> None:
-    assert runner._program(f"def solve(x): return {expr}") is None
-
-
-def test_missing_isolation(monkeypatch: pytest.MonkeyPatch) -> None:
-    def missing(*args: object, **kwargs: object) -> None:
-        raise FileNotFoundError
-
-    monkeypatch.setattr("subprocess.run", missing)
-    ledger = Ledger()
-    with pytest.raises(RuntimeError, match="sandbox"):
-        runner.run_pairs(_plan(), ledger, lambda *_: "def solve(x): return abs(x)", print)
-    assert not ledger.entries
+        runner.run_pairs(plan, ledger, generate, print, hidden=hidden)
+    assert len(calls) == 2
