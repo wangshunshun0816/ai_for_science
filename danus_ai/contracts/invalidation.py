@@ -14,7 +14,9 @@ from .claims import (
     ClaimEvidenceRef,
     ClaimRecord,
     EvidenceEvent,
+    ExternalOrigin,
     InternalOrigin,
+    MathOrigin,
     _project_evidence,
     digest_bytes,
     verify_audit_chain,
@@ -311,6 +313,7 @@ class _ImpactReader:
             seen_edges.add(edge_key)
             if edge.relation == "requires":
                 parents.setdefault(_key(edge.dependent_ref), []).append(edge.premise_ref)
+        mixed = False
         pending = [query.dependent_ref]
         visited: set[tuple[str, int, str]] = set()
         while pending:
@@ -322,6 +325,12 @@ class _ImpactReader:
             record = self.claim(ref)
             origin = record.science.origin_binding
             required = parents.get(key, [])
+            if isinstance(origin, (MathOrigin, ExternalOrigin)):
+                # P5-4A: structural leaves can establish impact, never eligibility.
+                if required:
+                    raise ContractBlocked("INVALIDATION_GRAPH_PREMISES_MISMATCH")
+                mixed = True
+                continue
             projected = {(parent.locator.record_id, parent.content_version) for parent in required}
             if (
                 not isinstance(origin, InternalOrigin)
@@ -356,6 +365,8 @@ class _ImpactReader:
             for record_id, _, version in visited
         ):
             raise ContractBlocked("INVALIDATION_REVISION_SCOPE_UNRESOLVED")
+        if mixed:
+            raise ContractBlocked("INVALIDATION_SOURCE_VERIFICATION_REQUIRED")
         return False
 
     def check_task(
