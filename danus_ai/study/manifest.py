@@ -152,7 +152,14 @@ def _protocol(value: Any, splits: set[str]) -> None:
 
 
 def _validate_plan(plan: dict[str, Any]) -> set[str]:
-    _object(plan, _PLAN | ({"execution"} if "execution" in plan else set()))
+    if "online" in plan:
+        _object(plan, (_PLAN - {"replies_sha256"}) | {"execution", "online"})
+        settings = _object(plan["online"], {"effort", "cli", "catalog", "instruction"})
+        _check(settings["effort"] in ("low", "medium"), "unsupported effort")
+        for k in ("cli", "catalog", "instruction"):
+            _check(bool(_SHA.fullmatch(_text(settings[k]))), "invalid configuration digest")
+    else:
+        _object(plan, _PLAN | ({"execution"} if "execution" in plan else set()))
     _identifier(plan["id"])
     _text(plan["model"])
     _check(
@@ -210,7 +217,11 @@ def load(
             plan = _read(directory, path.name, digest)
             ids = _validate_plan(plan)
             hidden = _object(_read(directory, "private.json", plan["private_sha256"]), ids)
-            replies = _object(_read(directory, "replies.json", plan["replies_sha256"]), ids)
+            replies = (
+                {}
+                if "online" in plan
+                else _object(_read(directory, "replies.json", plan["replies_sha256"]), ids)
+            )
         finally:
             os.close(directory)
         for uid in ids:
@@ -219,6 +230,8 @@ def load(
             for item in cases:
                 case = _object(item, {"args", "expected"})
                 _check(isinstance(case["args"], list), "invalid args")
+            if "online" in plan:
+                continue
             arms = (
                 {"baseline"} if plan.get("execution", {}).get("stage") == "calibration" else _ARMS
             )

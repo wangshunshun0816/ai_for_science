@@ -60,7 +60,7 @@ def _read(ledger: Any) -> dict[str, bytes]:
         if not isinstance(name, str):
             raise RuntimeError("invalid evidence name")
         if not name.startswith(
-            ("runtime/checkpoints/", "runtime/calibration/", "runtime/order/")
+            ("runtime/checkpoints/", "runtime/calibration/", "runtime/second/", "runtime/order/")
         ) and name not in (
             "runtime/raw/development",
             "runtime/raw/final",
@@ -170,13 +170,18 @@ def _scheduled(
     generate: Callable[[dict[str, Any], str], str],
     progress: Callable[[str], None],
     hidden: dict[str, list[dict[str, Any]]],
+    second: bool = False,
 ) -> dict[str, str]:
     from .order import check, grade
 
     check(plan)
     lock = plan["execution"]
     calibration = lock["stage"] == "calibration"
-    root = "runtime/calibration/" if calibration else "runtime/checkpoints/"
+    root = (
+        ("runtime/second/" if second else "runtime/calibration/")
+        if calibration
+        else "runtime/checkpoints/"
+    )
     units = {u["id"]: u for u in plan["units"]}
     plan_hash = _digest(_json(plan))
     order = lock["order"]
@@ -236,7 +241,7 @@ def _scheduled(
         "unsupported_share_of_planned": unsupported / len(order),
         "planned": len(order),
     }
-    audit = "runtime/order/" + lock["stage"]
+    audit = "runtime/order/" + ("second" if second else lock["stage"])
     if audit in existing:
         if existing[audit] != _json(summary):
             raise RuntimeError("audit mismatch")

@@ -1,4 +1,4 @@
-"""Archived Codex exec 0.167.0 receipts only. No live provider until one-send proof."""
+"""Verify archived Codex exec receipts before accepting an answer."""
 
 import json
 from typing import Any
@@ -13,7 +13,9 @@ def _unique(items: list[tuple[str, Any]]) -> dict[str, Any]:
     return obj
 
 
-def audit(archive: bytes, prompt: str, instruction: str, model: str) -> dict[str, Any]:
+def audit(
+    archive: bytes, prompt: str, instruction: str, model: str, effort: str = "medium"
+) -> dict[str, Any]:
     messages = []
     contexts = []
     usage = []
@@ -78,10 +80,7 @@ def audit(archive: bytes, prompt: str, instruction: str, model: str) -> dict[str
     ):
         raise ValueError("incomplete or ambiguous archive")
     ctx = contexts[0]
-    if (
-        ctx["model"] != model
-        or ctx["collaboration_mode"]["settings"]["reasoning_effort"] != "medium"
-    ):
+    if ctx["model"] != model or ctx["collaboration_mode"]["settings"]["reasoning_effort"] != effort:
         raise ValueError("model or effort drift")
     if (
         len(usage) != 1

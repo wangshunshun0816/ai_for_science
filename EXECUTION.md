@@ -25,3 +25,43 @@ Retain original answer and finish flag. Check ordered checkpoints on resumption.
 Calibration has its own namespace, no formal evaluation, and stops when the
 unsupported count exceeds 5 percent of the locked cohort. No live sender is
 installed. ArchiveReplay is limited to offline receipt tests.
+
+### Membership studies
+
+The existing recording commands still run offline. For an authorized online run:
+
+    python -m danus_ai.bootstrap [--calibrate] --approval GRANT GRANT_SHA256 PLAN PLAN_SHA256
+
+Omit --calibrate for approved paired studies. Output is a JSON report on stdout.
+Use the same command to resume. Do not create another ID to work around a stop.
+The operator supplies the trusted approval digest separately. This is a local
+owner trust boundary, not a digital signature or a multi-user authorization service.
+
+Use a scheduled manifest with an online object instead of replies_sha256.
+It contains effort and SHA-256 hashes named cli, catalog and instruction.
+Keep private.json next to the plan. Place catalog.json and instruction.txt
+beside the approval, outside the repository. The selected executable is
+codex on PATH. CODEX_HOME selects the authenticated ChatGPT profile.
+The approval pins the task, raw plan digest, stage, model, effort, CLI version,
+digest of the online object, digest of the complete argv, digest of the resolved
+profile directory, total and per-call tokens, issue and expiry seconds (UTC),
+explicit approval and ordered outbound [unit, arm, prompt SHA-256] entries.
+See Online.__init__ for the exact schema. Hash structured data with plan.encode.
+The signed scope must be reviewed before use. Never put credentials in these files.
+
+All arms and units share one TaskLedger. The per-call preflight requires
+the encoded prompt, two copies of the instruction and the declared output
+allowance to fit the reservation. This is a conservative local size test,
+not an output limit on Codex. The weekly check requires at least 30 percent.
+Tool attempts fail the run even if rejected, and all verified replies are billed.
+Missing receipts or uncertain dispatch block resending pending reconciliation.
+A STOP file in the study run directory blocks further dispatch. Raw CLI events,
+archives and receipts are private. Resume after a checkpoint regrades saved
+answers and dispatches only missing work. SIGKILL during unknown delivery
+requires reconciliation, not an automatic retry.
+
+For a second calibration cohort, append --second PLAN2 SHA2 GRANT2 GRANT_SHA2
+to the original command. Only a completed first cohort outside 7 to 15 failures
+out of 20 permits this. Use distinct IDs and questions, unchanged task, terms,
+templates, model and overall budget. The second cohort is pinned once.
+Calibration writes no formal evidence. Paired studies use the ordinary gate.

@@ -62,7 +62,14 @@ def _study_seed(store: Any, tenant_id: str, project_id: str, /) -> None:
 
 
 def _study_run(
-    hidden: dict[str, Any], replies: dict[str, Any], plan: dict[str, Any], run: Any, task_id: str, /
+    hidden: dict[str, Any],
+    replies: dict[str, Any],
+    plan: dict[str, Any],
+    run: Any,
+    task_id: str,
+    /,
+    online: Any = None,
+    next_round: Any = None,
 ) -> dict[str, Any]:
     import sys
     import time
@@ -95,7 +102,7 @@ def _study_run(
         object_type="Protocol", object_id=task_id, content_version="protocol:v1:" + protocol_hash
     )
     manifest = {"input/plan": digest(encode(plan)), "input/protocol": protocol_hash}
-    expires = time.time() + 3600
+    expires = online.expires if online else time.time() + 3600
 
     def authority(
         requested: tuple[str, str, str, int], reference: RecordLocator, /
@@ -111,7 +118,7 @@ def _study_run(
             "fields": ["model", "input", "max_output_tokens"],
         }
 
-    api = build(store, authority, recorded(plan, replies))
+    api = build(store, authority, online or recorded(plan, replies))
 
     def approved(payload: bytes) -> int:
         import json
@@ -124,12 +131,16 @@ def _study_run(
         ):
             raise ValueError("request mismatch")
         if not any(
-            render(plan, u, a) == req["input"] for u in plan["units"] for a in plan["templates"]
+            render(plan, u, a) == req["input"] for u in active["units"] for a in plan["templates"]
         ):
             raise ValueError("prompt mismatch")
         return int(plan["per_call"])
 
+    active = plan
+
     def generate_local(unit: dict[str, Any], arm: str, /) -> str:
+        if online:
+            online.preflight()
         result = generate(
             api,
             ledger,
@@ -142,6 +153,8 @@ def _study_run(
             allow_empty="execution" in plan,
         )
 
+        if online:
+            return result
         entry = replies[unit["id"]][arm]
         if isinstance(entry, dict):
             from danus_ai.study.runner import Recording
@@ -152,7 +165,7 @@ def _study_run(
     def progress(checkpoint: str, /) -> None:
         print(f"checkpoint={checkpoint}", file=sys.stderr, flush=True)
 
-    return execute(
+    result = execute(
         plan,
         run,
         api,
@@ -164,6 +177,71 @@ def _study_run(
         generate_local,
         progress,
     )
+
+    if online and result["status"] == "calibration_only":
+        import json
+
+        from danus_ai.study.plan import _checked_balance
+        from danus_ai.study.runner import _scheduled
+
+        def decision(a: dict[str, Any]) -> str:
+            if a["stopped"] or a["scored"] != 20:
+                return "review"
+            return "harder" if a["failed"] < 7 else "easier" if a["failed"] > 15 else "target"
+
+        result["difficulty"] = decision(result["audit"])
+        if next_round is not None:
+            from danus_ai.study.online import ensure
+
+            ensure(result["difficulty"] in ("harder", "easier"), "ROUND_TWO_DENIED")
+            active, second_hidden, second = next_round
+            ensure(
+                online.expires == second.expires
+                and online.grant["issued"] == second.grant["issued"]
+                and online.grant["home"] == second.grant["home"],
+                "AUTH_CHANGED",
+            )
+            for field in plan.keys() - {"execution", "units", "private_sha256"}:
+                ensure(active[field] == plan[field], "STUDY_CHANGED")
+            for field in ("id", "spec"):
+                ensure(
+                    not {u[field] for u in plan["units"]}.intersection(
+                        u[field] for u in active["units"]
+                    ),
+                    "OVERLAPPING_COHORT",
+                )
+            ensure(
+                len(plan["units"]) == len(active["units"]) == 20
+                and active["execution"]["stage"] == "calibration",
+                "ROUND_SIZE",
+            )
+            body = encode(active)
+            key = "runtime/second-plan"
+            saved = [e.body for e in ledger.evidence() if e.name == key]
+            if saved:
+                ensure(saved == [body], "SECOND_ROUND_CHANGED")
+            else:
+                ledger.save("raw", key, body, digest(body))
+            online = second
+            api = build(store, authority, online)
+            _scheduled(active, ledger, generate_local, progress, second_hidden, True)
+            summary = json.loads(
+                next(e.body for e in ledger.evidence() if e.name == "runtime/order/second")
+            )
+            result.update(
+                second=summary, budget=_checked_balance(ledger), difficulty=decision(summary)
+            )
+            if summary["stopped"]:
+                result["status"] = "paused"
+            elif result["difficulty"] != "target":
+                result["difficulty"] = "stop"
+    if online:
+        result["confound"] = (
+            "The candidate emits additional text before coding. "
+            "A difference cannot isolate the checklist from the effect of extra output."
+        )
+        result["limit_note"] = "Final call may exceed reservation. No resend for unknown usage."
+    return result
 
 
 def _study_main() -> int:
@@ -181,11 +259,21 @@ def _study_main() -> int:
         calibration = args[:1] == ["--calibrate"]
         if calibration:
             args = args[1:]
+        approval = None
+        extra = None
+        if len(args) >= 3 and args[0] == "--approval":
+            approval = args[1:3]
+            args = args[3:]
+        if len(args) == 7 and args[2] == "--second" and approval and calibration:
+            extra = args[3:]
+            args = args[:2]
         if len(args) != 2:
             raise ValueError("usage: python -m danus_ai.bootstrap STUDY.json SHA256")
         plan, hidden, replies = load(Path(args[0]), args[1])
         if calibration != (plan.get("execution", {}).get("stage") == "calibration"):
             raise ValueError("stage mismatch")
+        if ("online" in plan) != bool(approval):
+            raise ValueError("APPROVAL_REQUIRED")
         task_id = digest(plan["id"].encode())
         from danus_ai.storage.local_paths import check_run, storage_root
 
@@ -202,6 +290,27 @@ def _study_main() -> int:
                 except BlockingIOError as exc:
                     raise RuntimeError("STUDY_ALREADY_RUNNING") from exc
                 check_run(run)
+                online = None
+                next_round = None
+                if approval:
+                    from danus_ai.study.online import Online
+
+                    online = Online(plan, Path(approval[0]), approval[1], args[1], run)
+                    if extra:
+                        more, priv, _ = load(Path(extra[0]), extra[1])
+                        next_round = (
+                            more,
+                            priv,
+                            Online(more, Path(extra[2]), extra[3], extra[1], run),
+                        )
+                    pin = run / "approval.sha256"
+                    if not pin.exists():
+                        with pin.open("x") as fp:
+                            fp.write(approval[1])
+                            fp.flush()
+                            os.fsync(fp.fileno())
+                    if pin.is_symlink() or pin.read_text() != approval[1]:
+                        raise ValueError("APPROVAL_CHANGED")
                 # Immutable lock by logical identity before submitting a task or dispatching.
                 marker = run / "study.sha256"
                 if not marker.exists():
@@ -217,7 +326,7 @@ def _study_main() -> int:
                     os.fsync(descriptor)
                 if marker.is_symlink() or marker.read_text() != args[1]:
                     raise ValueError("LOCK_MISMATCH")
-                result = _study_run(hidden, replies, plan, run, task_id)
+                result = _study_run(hidden, replies, plan, run, task_id, online, next_round)
                 print(encode(result).decode("utf-8"), flush=True)
             finally:
                 os.close(descriptor)
