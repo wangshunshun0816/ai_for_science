@@ -72,7 +72,7 @@ def grade(raw: str, cases: list[dict[str, Any]], finish: str = "complete") -> di
     status = str(result["status"])
     category = {
         "ok": "ok",
-        "rejected": "unsupported",
+        "unsupported": "unsupported",
         "syntax-error": "syntax",
         "format": "format",
         "timeout": "resource",

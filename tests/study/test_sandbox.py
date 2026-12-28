@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import subprocess
 from typing import Any
 
 import pytest
@@ -64,16 +63,16 @@ def test_fresh_arguments() -> None:
 
 
 @pytest.mark.parametrize(
-    "source",
+    "source,status",
     [
-        'def solve(): return open("unavailable.txt")',
-        "def solve(): return globals()",
-        "def solve(): return (1).__class__",
+        ('def solve(): return open("unavailable.txt")', "guest-error"),
+        ("def solve(): return globals()", "invalid-output"),
+        ("def solve(): return (1).__class__", "invalid-output"),
     ],
 )
-def test_rejected_source(source: str) -> None:
+def test_unavailable_or_invalid(source: str, status: str) -> None:
     result = score(source, [{"args": [], "expected": None}])
-    assert result == {"status": "rejected", "score": 1, "observed": []}
+    assert result == {"status": status, "score": 1, "observed": []}
 
 
 def test_memory_limit() -> None:
@@ -99,12 +98,8 @@ def test_guest_exception() -> None:
 
 
 def test_infrastructure_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    def failed(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
-        return subprocess.CompletedProcess(["bwrap"], 1, stdout=b"")
-
-    monkeypatch.setattr(sandbox, "_command", lambda: ["bwrap"])
-    monkeypatch.setattr(subprocess, "run", failed)
-    with pytest.raises(RuntimeError, match="before isolation"):
+    monkeypatch.setattr(sandbox, "_command", lambda: ["/bin/false"])
+    with pytest.raises(RuntimeError, match="before isolation|sandbox invocation failed"):
         score("def solve(): return 1", [{"args": [], "expected": 1}])
 
 

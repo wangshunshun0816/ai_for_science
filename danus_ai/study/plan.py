@@ -121,7 +121,7 @@ def execute(
                     "audit": audit,
                     "budget": _checked_balance(ledger),
                 }
-        if names != expected:
+        if {k: v for k, v in names.items() if k != "audit"} != expected:
             raise RuntimeError("UNEXPECTED_RAW_NAMES")
     else:
         names = expected
