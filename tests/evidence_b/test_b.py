@@ -124,7 +124,7 @@ def test_restart_weighting_replay_and_explanation(tmp_path: Path) -> None:
         ([2, 2], "effective"),
         ([0, 3], "insufficient"),
         ([9], "insufficient"),
-        ([-1, -2], "ineffective"),
+        ([-1, -2], "insufficient"),
     ],
 )
 def test_interval(tmp_path: Path, scores: list[int], expected: str) -> None:

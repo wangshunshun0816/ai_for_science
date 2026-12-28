@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import fcntl
 import json
+import math
 import re
 from decimal import Decimal, localcontext
 from fractions import Fraction
+from functools import lru_cache
 from hashlib import sha256
 from typing import Any, NoReturn
 from uuid import uuid4
@@ -206,6 +208,44 @@ def _measure(
     return {"metrics": [metric], "independent_units": len(groups), "draws": draws}, improvements
 
 
+@lru_cache(maxsize=256)
+def _critical(df: int) -> Fraction:
+    """Two-sided 95% Student quantile, for independent paired differences."""
+    if df < 1:
+        raise ValueError("nonpositive degrees of freedom")
+    if df >= 256:
+        # Cornish-Fisher expansion for the Student quantile through df**-4.
+        z = 1.959963984540054
+        t = (
+            z
+            + (z**3 + z) / (4 * df)
+            + (5 * z**5 + 16 * z**3 + 3 * z) / (96 * df**2)
+            + (3 * z**7 + 19 * z**5 + 17 * z**3 - 15 * z) / (384 * df**3)
+            + (79 * z**9 + 776 * z**7 + 1482 * z**5 - 1920 * z**3 - 945 * z) / (92160 * df**4)
+        )
+        return Fraction(str(t))
+
+    # x = sqrt(df) tan(theta) gives density proportional to cos(theta)**(df-1).
+    # Integrate by reduction, then invert central mass on [0, pi/2].
+    def integral(angle: float) -> float:
+        sine, cosine = math.sin(angle), math.cos(angle)
+        power = df - 1
+        value = sine if power % 2 else angle
+        for k in range(2 + power % 2, power + 1, 2):
+            value = (sine * cosine ** (k - 1) + (k - 1) * value) / k
+        return value
+
+    lo, hi = 0.0, math.pi / 2
+    target = 0.95 * integral(hi)
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        if integral(mid) < target:
+            lo = mid
+        else:
+            hi = mid
+    return Fraction(str(math.sqrt(df) * math.tan(hi)))
+
+
 def _conclude(p: _Dict, values: list[Fraction], selected: str) -> tuple[str, str]:
     if selected == "baseline":
         return "insufficient", "baseline_retained"
@@ -214,8 +254,8 @@ def _conclude(p: _Dict, values: list[Fraction], selected: str) -> tuple[str, str
         return "insufficient", "too_few_independent_units"
     mean = _mean(values)
     variance = sum(((x - mean) ** 2 for x in values), Fraction(0)) / (n - 1)
-    # Compare squared distances exactly, including equality at either endpoint.
-    radius_squared = Fraction(49, 25) ** 2 * variance / n
+    # Keep endpoint comparisons rational after evaluating the critical value.
+    radius_squared = _critical(n - 1) ** 2 * variance / n
     delta = mean - Fraction(p["mid"])
     if delta > 0 and delta * delta > radius_squared:
         return "effective", "lower_above_mid"
