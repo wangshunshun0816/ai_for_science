@@ -10,11 +10,12 @@ from pathlib import Path
 from danus_ai.contracts.first_objects import CandidateRecord
 from danus_ai.contracts.references import RecordLocator
 
+from . import execution_store
 from ._record_rows import inventory
 from .candidates import CandidateStore
 from .layout import audit_layout
+from .local_paths import check_path, check_run, mount
 from .record_codec import decode
-from .test_paths import check_path, check_run, mount
 
 
 def _digests(db: sqlite3.Connection) -> list[str]:
@@ -48,6 +49,7 @@ def _manifest(db: sqlite3.Connection, digests: list[str]) -> object:
             raise ValueError("Business record digest mismatch")
         decode(RecordLocator(record_type=key[2], record_id=key[3], revision=key[4]), body)
         records.append([*key, digest])
+    records.extend(execution_store.inventory(db))
     # Preserve the original artifact-only snapshot format for old databases.
     if not records:
         return digests

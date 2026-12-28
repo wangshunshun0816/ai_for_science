@@ -38,8 +38,8 @@ from danus_ai.contracts.references import (
 )
 
 from .layout import require_layout
+from .local_paths import check_db_path, check_path, check_run, mount
 from .migration import migrate
-from .test_paths import check_db_path, check_path, check_run, mount
 
 
 class CandidateView(CandidateFields):
