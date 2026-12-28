@@ -724,8 +724,11 @@ def test_json_types_are_distinct() -> None:
 
 def test_cpu_limit() -> None:
     source = "def solve():\n    while True:\n        pass"
-    result = score(source, [{"args": [], "expected": None}])
-    assert result["status"] in {"timeout", "terminated"}
+    from danus_ai.study.order import grade
+
+    result = grade(source, [{"args": [], "expected": None}])
+    assert result["category"] == "resource"
+    assert result["status"] == "timeout"
     assert result["score"] == 1
     assert result["observed"] == []
 
@@ -746,3 +749,18 @@ def test_empty_cases_are_invalid() -> None:
 def test_invalid_case_shape() -> None:
     with pytest.raises(ValueError, match="invalid case"):
         score("def solve():\n    return None", [{"args": 1, "expected": None}])
+
+
+def test_guarded_format() -> None:
+    src = "def solve(s): return s.format(7, width=3)"
+    assert score(src, [{"args": ["{{{0:0{width}d}}}"], "expected": "{007}"}])["status"] == "ok"
+    for fmt in ["{0.real}", "{0.__class__}", "{0:{width.real}}", "{0[0]}"]:
+        for expr in [
+            "s.format(7,width=3)",
+            "str.format(s,7,width=3)",
+            "(lambda f:f(7,width=3))(s.format)",
+        ]:
+            assert (
+                score("def solve(s): return " + expr, [{"args": [fmt], "expected": None}])["status"]
+                == "rejected"
+            )

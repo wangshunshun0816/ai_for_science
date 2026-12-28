@@ -84,9 +84,12 @@ def test_memory_limit() -> None:
 
 
 def test_endless_loop() -> None:
-    result = score("def solve():\n    while True:\n        pass", [{"args": [], "expected": 0}])
+    from danus_ai.study.order import grade
+
+    result = grade("def solve():\n    while True:\n        pass", [{"args": [], "expected": 0}])
+    assert result["category"] == "resource"
+    assert result["status"] == "timeout"
     assert result["score"] == 1
-    assert result["status"] in {"timeout", "terminated"}
     assert result["observed"] == []
 
 

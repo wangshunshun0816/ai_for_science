@@ -16,6 +16,7 @@ _TIMEOUT = 4.0
 _MAX_RESULT = 1 << 20
 
 _CHILD = r"""
+import _string
 import ast
 import bisect
 import collections
@@ -147,6 +148,39 @@ for module_name, names in EXPORTS.items():
     MODULES[module_name] = types.SimpleNamespace(**members)
 
 
+class GuardFormat(ast.NodeTransformer):
+    def visit_Attribute(self, node):
+        self.generic_visit(node)
+        if node.attr != 'format':
+            return node
+        return ast.copy_location(ast.Call(
+            func=ast.Name(id='__guard_format',ctx=ast.Load()),
+            args=[node.value],keywords=[]),node)
+
+
+def guard_format(receiver):
+    def call(template, /, *args, **kwargs):
+        if type(template) is not str:
+            raise Rejected()
+        def check(text, depth):
+            if depth > 2:
+                raise Rejected()
+            for _, name, spec, _ in _string.formatter_parser(text):
+                if name is not None and not (
+                    not name or name.isdecimal() or name.isidentifier()
+                ):
+                    raise Rejected()
+                if spec:
+                    check(spec, depth+1)
+        check(template, 0)
+        return str.format(template, *args, **kwargs)
+    if receiver is str:
+        return call
+    if type(receiver) is not str:
+        raise Rejected()
+    return lambda *a, **kw: call(receiver, *a, **kw)
+
+
 class Rejected(BaseException):
     pass
 
@@ -200,7 +234,7 @@ METHODS = frozenset((
     'create_decimal_from_float sign digits exponent'
 ).split())
 
-ATTRIBUTES = METHODS.union(*MEMBERS.values())
+ATTRIBUTES = METHODS.union(*MEMBERS.values(), {'format'})
 FORBIDDEN = frozenset((
     'open exec eval globals locals vars dir getattr setattr delattr '
     'hasattr input breakpoint help memoryview super object type classmethod '
@@ -332,6 +366,7 @@ def run(source, args):
             ]
         if not validate(tree):
             return b'rejected'
+        tree = ast.fix_missing_locations(GuardFormat().visit(tree))
         code = compile(
             tree, '<solution>', 'exec', flags=0x1000000 if future else 0,
             dont_inherit=True,
@@ -340,7 +375,7 @@ def run(source, args):
         return b'syntax-error'
     except RecursionError:
         return b'rejected'
-    namespace = {'__builtins__': SAFE}
+    namespace = {'__builtins__': SAFE, '__guard_format': guard_format}
     namespace.update(vars(MODULES['typing']))
     exec(code, namespace)
     result = namespace['solve'](*args)
@@ -358,7 +393,7 @@ def run(source, args):
 
 
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-resource.setrlimit(resource.RLIMIT_CPU, (1, 1))
+resource.setrlimit(resource.RLIMIT_CPU, (1, 2))
 resource.setrlimit(resource.RLIMIT_AS, (96 * 1024 * 1024,) * 2)
 source, args = json.loads(sys.stdin.buffer.read().decode('utf-8'))
 os.close(0)
