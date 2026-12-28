@@ -110,7 +110,7 @@ def execute(
     if state.get("report") is None or "execution" in plan:
         names = run_pairs(plan, ledger, generate, progress)
         if "execution" in plan:
-            path = "runtime/order/" + plan["execution"]["stage"]
+            path = names.get("audit", "runtime/order/" + plan["execution"]["stage"])
             audit = json.loads(
                 next(e.body for e in ledger.evidence() if e.name == path and e.kind == "raw")
             )

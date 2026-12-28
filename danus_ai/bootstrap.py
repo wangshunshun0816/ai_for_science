@@ -224,9 +224,9 @@ def _study_run(
                 ledger.save("raw", key, body, digest(body))
             online = second
             api = build(store, authority, online)
-            _scheduled(active, ledger, generate_local, progress, second_hidden, True)
+            names = _scheduled(active, ledger, generate_local, progress, second_hidden, True)
             summary = json.loads(
-                next(e.body for e in ledger.evidence() if e.name == "runtime/order/second")
+                next(e.body for e in ledger.evidence() if e.name == names["audit"])
             )
             result.update(
                 second=summary, budget=_checked_balance(ledger), difficulty=decision(summary)

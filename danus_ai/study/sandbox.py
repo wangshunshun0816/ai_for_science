@@ -342,6 +342,25 @@ def emit(data):
         view = view[os.write(1, view):]
 
 
+def library_body(tree):
+    # Imported functions never run the script entry point. No sys/json object
+    # is supplied. Only unused, unaliased driver imports can disappear.
+    if not tree.body or not isinstance(tree.body[-1], ast.If) or tree.body[-1].orelse:
+        return
+    test = tree.body[-1].test
+    if not (isinstance(test, ast.Compare) and isinstance(test.left, ast.Name)
+            and test.left.id == '__name__' and len(test.ops) == 1
+            and isinstance(test.ops[0], ast.Eq)
+            and isinstance(test.comparators[0], ast.Constant)
+            and test.comparators[0].value == '__main__'):
+        return
+    tree.body.pop()
+    used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+    tree.body = [n for n in tree.body if not (
+        isinstance(n, ast.Import) and len(n.names) == 1 and not n.names[0].asname
+        and n.names[0].name in {'sys', 'json'} - used)]
+
+
 def run(source, args):
     try:
         tree = ast.parse(source, filename='<solution>', mode='exec')
@@ -364,6 +383,8 @@ def run(source, args):
                 node for node in tree.body
                 if not (isinstance(node, ast.ImportFrom) and node.module == '__future__')
             ]
+        compile(tree, "<solution>", "exec", dont_inherit=True)
+        library_body(tree)
         if not validate(tree):
             return b'rejected'
         tree = ast.fix_missing_locations(GuardFormat().visit(tree))

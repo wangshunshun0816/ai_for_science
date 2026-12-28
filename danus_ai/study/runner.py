@@ -195,6 +195,9 @@ def _scheduled(
     results = []
     stopped = False
     unsupported = 0
+    revised = False
+    prior = "runtime/order/" + ("second" if second else lock["stage"])
+
     for i, (uid, arm) in enumerate(order):
         path = paths[i]
         if path in saved:
@@ -216,7 +219,22 @@ def _scheduled(
         body = _json(row)
         if path in saved:
             if body != existing[path]:
-                raise RuntimeError("checkpoint verification failed")
+                rejected = {
+                    **row,
+                    "status": "rejected",
+                    "category": "unsupported",
+                    "score": None,
+                    "observed": [],
+                }
+                if not calibration or existing[path] != _json(rejected) or value["score"] is None:
+                    raise RuntimeError("checkpoint verification failed")
+                key = "runtime/order/regraded/" + path.removeprefix("runtime/")
+                if key in existing:
+                    if existing[key] != body:
+                        raise RuntimeError("regrade mismatch")
+                else:
+                    _save(ledger, key, body)
+                revised = True
         else:
             _save(ledger, path, body)
             progress(uid + "-" + arm)
@@ -241,7 +259,9 @@ def _scheduled(
         "unsupported_share_of_planned": unsupported / len(order),
         "planned": len(order),
     }
-    audit = "runtime/order/" + ("second" if second else lock["stage"])
+    audit = prior
+    if revised:
+        audit += "-regraded"
     if audit in existing:
         if existing[audit] != _json(summary):
             raise RuntimeError("audit mismatch")
