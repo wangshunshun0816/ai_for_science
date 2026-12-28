@@ -19,9 +19,31 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends bubblewrap libseccomp2 libffi8 libexpat1 zlib1g
           /usr/bin/bwrap --version
-          /usr/bin/bwrap --unshare-all --die-with-parent --new-session --clearenv \
-            --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
-            -- /usr/bin/python3 -I -S -c 'import ctypes; ctypes.CDLL("libseccomp.so.2")'
+          test "$(id -u)" -ne 0
+          preflight() {
+            /usr/bin/bwrap --unshare-all --die-with-parent --new-session --clearenv \
+              --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+              -- /usr/bin/python3 -I -S -c 'import ctypes; ctypes.CDLL("libseccomp.so.2")'
+          }
+          if ! preflight 2> "$RUNNER_TEMP/bwrap.err"; then
+            cat "$RUNNER_TEMP/bwrap.err" >&2
+            grep -Eq 'Operation not permitted|Permission denied' "$RUNNER_TEMP/bwrap.err"
+            test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = 1
+            sudo tee /etc/apparmor.d/bwrap >/dev/null <<'PROFILE'
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+            sudo apparmor_parser -r /etc/apparmor.d/bwrap
+            if ! preflight; then
+              test "$RUNNER_ENVIRONMENT" = github-hosted
+              sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+              echo "RESTORE_USERNS=1" >> "$GITHUB_ENV"
+              preflight
+            fi
+          fi
       - name: Install pinned tooling
         run: |
           python3 -m venv /tmp/danus-ci-tools
@@ -31,3 +53,6 @@ jobs:
         run: uv python install 3.12.16
       - name: Locked local checks and build
         run: bash scripts/verify.sh
+      - name: Restore hosted runner namespace policy if changed
+        if: always() && env.RESTORE_USERNS == '1'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
