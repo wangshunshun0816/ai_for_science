@@ -116,6 +116,10 @@ def run(source, args):
     except (SyntaxError, ValueError, OverflowError):
         return b'syntax-error'
     module = types.ModuleType('solution')
+    # Keep v1's typing prelude for bare annotations on pre-3.14 interpreters.
+    # Preserve module identity; never copy typing's own module metadata.
+    for name in typing.__all__:
+        module.__dict__.setdefault(name, getattr(typing, name))
     module.__file__ = '<solution>'
     sys.modules[module.__name__] = module
     exec(code, module.__dict__)
