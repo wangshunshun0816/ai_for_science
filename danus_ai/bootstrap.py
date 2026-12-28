@@ -30,3 +30,139 @@ def build(store: Any, authority: Any, transport: Any) -> Any:
         settle=gateway.settle,
         reconcile=gateway.reconcile,
     )
+
+
+def _study_seed(store: Any, tenant_id: str, project_id: str, /) -> None:
+    from contextlib import closing
+
+    from danus_ai.contracts.ownership import PersonalAccount, PersonalTenant, Project
+    from danus_ai.contracts.references import RecordLocator
+
+    account = RecordLocator(record_type="PersonalAccount", record_id="local-account", revision=1)
+    tenant = RecordLocator(record_type="PersonalTenant", record_id=tenant_id, revision=1)
+    project = RecordLocator(record_type="Project", record_id=project_id, revision=1)
+    with closing(store._connect(store.database, readonly=True)) as db:
+        db.execute("BEGIN")
+        accounts = db.execute("SELECT * FROM account").fetchall()
+        tenants = db.execute("SELECT * FROM tenant").fetchall()
+        projects = db.execute("SELECT * FROM project").fetchall()
+    if accounts or tenants or projects:
+        if (
+            accounts != [(account.record_id, 1, "local-study", tenant_id, 1)]
+            or tenants != [(tenant_id, 1, account.record_id, 1)]
+            or projects != [(tenant_id, project_id, 1, 1)]
+        ):
+            raise RuntimeError("OWNERSHIP_MISMATCH")
+        return
+    store.seed_ownership(
+        PersonalAccount(locator=account, login_subject="local-study", personal_tenant_ref=tenant),
+        PersonalTenant(locator=tenant, owner_account_ref=account),
+        Project(locator=project, tenant_ref=tenant),
+    )
+
+
+def _study_run(plan: dict[str, Any], run: Any, task_id: str, /) -> dict[str, Any]:
+    import sys
+    import time
+    from typing import cast
+
+    from danus_ai.contracts.references import RecordLocator, ScientificRef
+    from danus_ai.storage import execution_store, task_ledger
+    from danus_ai.storage.candidates import CandidateStore
+    from danus_ai.study.connector import generate, stub
+    from danus_ai.study.plan import digest, encode, execute
+    from danus_ai.study.runner import run_pairs
+
+    store = CandidateStore(run, cast(Any, None))
+    store.initialize()
+    execution_store.upgrade(store)
+    task_ledger.upgrade(store)
+    scope = ("local-tenant", "local-project", task_id, 1)
+    _study_seed(store, scope[0], scope[1])
+    task = RecordLocator(record_type="ResearchTask", record_id=task_id, revision=1)
+    ledger = task_ledger.TaskLedger(execution_store.TaskFacts(store, scope[0], scope[1], task))
+    grant = RecordLocator(record_type="AuthorizationGrant", record_id=task_id, revision=1)
+    if plan["model"] != "stub-v1":
+        raise ValueError("LOCAL_STUB_REQUIRED")
+    profile = ScientificRef(
+        object_type="ModelProfile",
+        object_id="stub-v1",
+        content_version="model:v1:" + digest(b"stub-v1"),
+    )
+    protocol_hash = digest(encode(plan["protocol"]))
+    protocol = ScientificRef(
+        object_type="Protocol", object_id=task_id, content_version="protocol:v1:" + protocol_hash
+    )
+    manifest = {"input/plan": digest(encode(plan)), "input/protocol": protocol_hash}
+    expires = time.time() + 3600
+
+    def authority(
+        requested: tuple[str, str, str, int], reference: RecordLocator, /
+    ) -> dict[str, Any]:
+        if requested != scope or reference != grant:
+            raise ValueError("SCOPE_DENIED")
+        return {
+            "expires": expires,
+            "requirement_digest": task_id,
+            "model": profile,
+            "limit": plan["limit"],
+            "data": dict(manifest),
+            "fields": ["model", "input", "max_output_tokens"],
+        }
+
+    api = build(store, authority, stub)
+
+    def generate_local(unit: dict[str, Any], arm: str, /) -> str:
+        return generate(api, ledger, scope, grant, profile, unit, arm)
+
+    def progress(checkpoint: str, /) -> None:
+        print(f"checkpoint={checkpoint}", file=sys.stderr, flush=True)
+
+    return execute(
+        plan, run, api, ledger, scope, grant, protocol, run_pairs, generate_local, progress
+    )
+
+
+def _study_main() -> int:
+    import fcntl
+    import os
+    import sys
+    from pathlib import Path
+
+    from danus_ai.study.plan import digest, encode, make_plan
+
+    previous = os.umask(0o077)
+    try:
+        if len(sys.argv) != 2:
+            raise ValueError("需要一条本地比较需求")
+        plan = make_plan(sys.argv[1])
+        task_id = digest(sys.argv[1].encode("utf-8"))
+        from danus_ai.storage.local_paths import check_run, storage_root
+
+        root = Path.home() / ".danus-study"
+        root.mkdir(mode=0o700, exist_ok=True)
+        with storage_root(root):
+            run = root / f"slice-{task_id}"
+            run.mkdir(mode=0o700, exist_ok=True)
+            check_run(run)
+            descriptor = os.open(run, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                try:
+                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError as exc:
+                    raise RuntimeError("STUDY_ALREADY_RUNNING") from exc
+                check_run(run)
+                result = _study_run(plan, run, task_id)
+                print(encode(result).decode("utf-8"), flush=True)
+            finally:
+                os.close(descriptor)
+        return 0
+    except Exception as exc:
+        print(str(exc), file=sys.stderr, flush=True)
+        return 1
+    finally:
+        os.umask(previous)
+
+
+if __name__ == "__main__":
+    raise SystemExit(_study_main())
