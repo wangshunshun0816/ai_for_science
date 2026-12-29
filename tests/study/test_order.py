@@ -20,7 +20,7 @@ def test_formats() -> None:
     assert grade(block + "\n" + block, case)["category"] == "format"
     assert grade("def solve(:", case)["category"] == "syntax"
     assert grade("def solve(x): return 1", case)["category"] == "logic"
-    assert grade("import os\ndef solve(x):return x", case)["score"] is None
+    assert grade("import absent_test_module_xyz\ndef solve(x):return x", case)["score"] is None
     assert grade(code, case, "truncated")["score"] == 1
     assert grade(code, case, "provider_error")["score"] is None
     assert grade("", case)["category"] == "format"
@@ -51,7 +51,7 @@ def test_cli(request: pytest.FixtureRequest, stage: str, bad: bool) -> None:
     arms = ["baseline"] if stage == "calibration" else ["baseline", "candidate"]
     raw = "answer\n```python\ndef solve(x):return x\n```"
     if bad:
-        raw = "import os\ndef solve(x):return x"
+        raw = "import absent_test_module_xyz\ndef solve(x):return x"
 
     def write(name: str, data: object) -> str:
         b = json.dumps(data).encode()

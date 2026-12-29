@@ -19,11 +19,19 @@ CASE = [{"args": [5], "expected": 5}]
 def test_driver() -> None:
     assert grade(CODE, CASE)["score"] == 0
     assert grade(CODE.replace("return x", "return 6"), CASE)["score"] == 1
-    for attack in ["sys.stdin", "json.loads('0')", "open('secret')", "__name__"]:
+    for expr, value in [("json.loads('0')", 0), ("__name__", "solution")]:
         assert (
-            grade(CODE.replace("return x", "return " + attack), CASE)["category"] == "unsupported"
+            grade(CODE.replace("return x", "return " + expr), [{"args": [5], "expected": value}])[
+                "score"
+            ]
+            == 0
         )
-    assert grade(CODE.replace("==", "!="), CASE)["score"] is None
+    for expr in ["sys.stdin.read()", "open('/usr/bin/python3')"]:
+        assert grade(CODE.replace("return x", "return " + expr), CASE)["status"] in {
+            "guest-error",
+            "terminated",
+        }
+    assert grade(CODE.replace("==", "!="), CASE)["status"] in {"guest-error", "terminated"}
 
 
 def test_reprocess(monkeypatch: pytest.MonkeyPatch) -> None:

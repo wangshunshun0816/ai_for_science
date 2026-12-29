@@ -87,6 +87,10 @@ def run_pairs(
     hidden: dict[str, list[dict[str, Any]]],
 ) -> dict[str, str]:
     if "execution" in plan:
+        from .paired_v2 import SEAL, resume
+
+        if SEAL in _read(ledger):
+            return resume(plan, ledger, generate, progress, hidden)
         return _scheduled(plan, ledger, generate, progress, hidden)
     snapshot = _json(plan)
     units = json.loads(snapshot)["units"]

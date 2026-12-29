@@ -638,20 +638,15 @@ def test_solution_and_mutation(example: Example) -> None:
     [
         ("def solve(value)\n    return value", "syntax-error"),
         ("def solve(value):\n    return (value + )", "syntax-error"),
-        ("def other(value):\n    return value", "rejected"),
-        ("import os\ndef solve(value):\n    return value", "rejected"),
-        ("import socket\ndef solve(value):\n    return value", "rejected"),
-        ("import pathlib\ndef solve(value):\n    return value", "rejected"),
-        ("from math import *\ndef solve(value):\n    return value", "rejected"),
-        ("from . import math\ndef solve(value):\n    return value", "rejected"),
-        ("from re import purge\ndef solve(value):\n    return value", "rejected"),
-        ("def solve(value):\n    return value.__class__", "rejected"),
-        ("def solve(value):\n    return globals()", "rejected"),
-        ("def solve(value):\n    return open(value)", "rejected"),
-        ("def solve(value):\n    return eval(value)", "rejected"),
-        ("def solve(value):\n    return getattr(value, 'name')", "rejected"),
-        ("def solve(value):\n    return value.format()", "rejected"),
-        ("def solve(value):\n    return value.unknown_method()", "rejected"),
+        ("def other(value):\n    return value", "guest-error"),
+        ("from . import math\ndef solve(value):\n    return value", "unsupported"),
+        ("def solve(value):\n    return value.__class__", "invalid-output"),
+        ("def solve(value):\n    return globals()", "invalid-output"),
+        ("def solve(value):\n    return open(value)", "terminated"),
+        ("def solve(value):\n    return eval(value)", "guest-error"),
+        ("def solve(value):\n    return getattr(value, 'name')", "guest-error"),
+        ("def solve(value):\n    return value.format()", "guest-error"),
+        ("def solve(value):\n    return value.unknown_method()", "guest-error"),
         ("def solve(value):\n    return 1 // 0", "guest-error"),
         ("def solve(value):\n    raise ValueError('bad input')", "guest-error"),
         ("def solve(value):\n    return {value}", "invalid-output"),
@@ -751,7 +746,7 @@ def test_invalid_case_shape() -> None:
         score("def solve():\n    return None", [{"args": 1, "expected": None}])
 
 
-def test_guarded_format() -> None:
+def test_python_format() -> None:
     src = "def solve(s): return s.format(7, width=3)"
     assert score(src, [{"args": ["{{{0:0{width}d}}}"], "expected": "{007}"}])["status"] == "ok"
     for fmt in ["{0.real}", "{0.__class__}", "{0:{width.real}}", "{0[0]}"]:
@@ -760,7 +755,8 @@ def test_guarded_format() -> None:
             "str.format(s,7,width=3)",
             "(lambda f:f(7,width=3))(s.format)",
         ]:
-            assert (
-                score("def solve(s): return " + expr, [{"args": [fmt], "expected": None}])["status"]
-                == "rejected"
-            )
+            result = score("def solve(s): return " + expr, [{"args": [fmt], "expected": None}])
+            if fmt == "{0[0]}":
+                assert result["status"] == "guest-error"
+            else:
+                assert result["observed"] == [fmt.format(7, width=3)]

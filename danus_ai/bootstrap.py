@@ -70,6 +70,7 @@ def _study_run(
     /,
     online: Any = None,
     next_round: Any = None,
+    old_grader: str | None = None,
 ) -> dict[str, Any]:
     import sys
     import time
@@ -90,6 +91,12 @@ def _study_run(
     _study_seed(store, scope[0], scope[1])
     task = RecordLocator(record_type="ResearchTask", record_id=task_id, revision=1)
     ledger = task_ledger.TaskLedger(execution_store.TaskFacts(store, scope[0], scope[1], task))
+    if old_grader is not None:
+        from danus_ai.study.paired_v2 import blind
+        from danus_ai.study.plan import _checked_balance
+
+        _checked_balance(ledger)
+        return blind(plan, ledger, hidden, old_grader)
     grant = RecordLocator(record_type="AuthorizationGrant", record_id=task_id, revision=1)
 
     profile = ScientificRef(
@@ -256,6 +263,10 @@ def _study_main() -> int:
     previous = os.umask(0o077)
     try:
         args = sys.argv[1:]
+        old_grader = None
+        if args[:1] == ["--blind-regrade"] and len(args) >= 2:
+            old_grader = args[1]
+            args = args[2:]
         calibration = args[:1] == ["--calibrate"]
         if calibration:
             args = args[1:]
@@ -274,6 +285,8 @@ def _study_main() -> int:
             raise ValueError("stage mismatch")
         if ("online" in plan) != bool(approval):
             raise ValueError("APPROVAL_REQUIRED")
+        if old_grader is not None and (not approval or calibration):
+            raise ValueError("BLIND_REPLAY_ONLY")
         task_id = digest(plan["id"].encode())
         from danus_ai.storage.local_paths import check_run, storage_root
 
@@ -326,7 +339,9 @@ def _study_main() -> int:
                     os.fsync(descriptor)
                 if marker.is_symlink() or marker.read_text() != args[1]:
                     raise ValueError("LOCK_MISMATCH")
-                result = _study_run(hidden, replies, plan, run, task_id, online, next_round)
+                result = _study_run(
+                    hidden, replies, plan, run, task_id, online, next_round, old_grader
+                )
                 print(encode(result).decode("utf-8"), flush=True)
             finally:
                 os.close(descriptor)
